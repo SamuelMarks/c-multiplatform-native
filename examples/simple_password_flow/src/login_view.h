@@ -1,10 +1,6 @@
 #ifndef LOGIN_VIEW_H
 #define LOGIN_VIEW_H
 
-#ifdef __cplusplus
-extern "C" {
-#endif /* __cplusplus */
-
 /* clang-format off */
 #include <cmn/error.h>
 #include "app_state.h"
@@ -12,6 +8,10 @@ extern "C" {
 #include <cmn/layout.h>
 #include <cmn/widget.h>
 /* clang-format on */
+
+#ifdef __cplusplus
+extern "C" {
+#endif /* __cplusplus */
 
 /**
  * @file login_view.h

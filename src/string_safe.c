@@ -1,21 +1,17 @@
 /* clang-format off */
-#include "cmn/string_safe.h"
 #include <stdarg.h>
 #include <stdio.h>
-#include <string.h>
-
-#if defined(_MSC_VER)
-    #include <string.h>
+#if !defined(_MSC_VER) || (_MSC_VER < 1400)
+#include "c89stringutils_string_extras.h"
 #endif
+#include "cfc/string_safe.h"
+#include "cmn/string_safe.h"
 /* clang-format on */
-
-#if !defined(_MSC_VER) && defined(__STRICT_ANSI__) && !defined(vsnprintf)
-extern int vsnprintf(char *str, size_t size, const char *format, va_list ap);
-#endif
 
 /**
  * @file string_safe.c
- * @brief Implementation of safe string wrappers.
+ * @brief Implementation of safe string wrappers delegating directly to
+ * `cfc/string_safe.h`.
  */
 
 #ifdef CMN_TESTING
@@ -36,6 +32,19 @@ cmn_error_e cmn_mock_vsnprintf_set(int fail) {
 #endif
 
 /**
+ * @brief Translates `cfc_string_safe` overflow codes to `CMN_ERR_IO` for
+ * `cmn` backwards compatibility.
+ * @param cfc_rc Status code returned by a `cfc_*_s` primitive.
+ * @return Mapped `cmn_error_e` status code.
+ */
+static CMN_NO_DISCARD cmn_error_e cmn_string_map_cfc(cfc_error_e cfc_rc) {
+  if (cfc_rc == CFC_ERR_OVERFLOW) {
+    return CMN_ERR_IO;
+  }
+  return cmn_error_map_cfc(cfc_rc);
+}
+
+/**
  * @brief Safely copies a string to a destination buffer.
  * @param dest Destination buffer.
  * @param dest_size Size of the destination buffer in bytes.
@@ -43,37 +52,42 @@ cmn_error_e cmn_mock_vsnprintf_set(int fail) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_strcpy_s(char *dest, size_t dest_size, const char *src) {
-  if (dest == NULL || src == NULL || dest_size == 0) {
-    return CMN_ERR_INVAL;
-  }
-
-#if defined(_MSC_VER)
-  if (strcpy_s(dest, dest_size, src) != 0) {
-    return CMN_ERR_IO;
-  }
-#else
-  {
-    size_t src_len;
-    src_len = strlen(src);
-
-    if (src_len >= dest_size) {
-      /* Truncate and null-terminate for safety, but return an error */
-      strncpy(dest, src, dest_size - 1);
-      *(dest + dest_size - 1) = '\0';
-      return CMN_ERR_IO;
-    }
-
-    strcpy(dest, src);
-  }
-#endif
-
-  return CMN_SUCCESS;
+  return cmn_string_map_cfc(cfc_strcpy_s(dest, dest_size, src));
 }
 
-#if defined(__GNUC__) || defined(__clang__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wformat-nonliteral"
-#endif
+/**
+ * @brief Safely copies at most `max_chars` characters of `src` to `dest`.
+ * @param dest Destination buffer.
+ * @param dest_size Size of the destination buffer in bytes.
+ * @param src Source string.
+ * @param max_chars Maximum non-NUL characters to copy.
+ * @return CMN_SUCCESS on success, error code otherwise.
+ */
+cmn_error_e cmn_strncpy_s(char *dest, size_t dest_size, const char *src,
+                          size_t max_chars) {
+  return cmn_string_map_cfc(cfc_strncpy_s(dest, dest_size, src, max_chars));
+}
+
+/**
+ * @brief Safely appends `src` onto the NUL-terminated string in `dest`.
+ * @param dest Destination buffer containing an existing NUL-terminated string.
+ * @param dest_size Total capacity of `dest` in bytes.
+ * @param src Source string to append.
+ * @return CMN_SUCCESS on success, error code otherwise.
+ */
+cmn_error_e cmn_strcat_s(char *dest, size_t dest_size, const char *src) {
+  return cmn_string_map_cfc(cfc_strcat_s(dest, dest_size, src));
+}
+
+/**
+ * @brief Duplicates a NUL-terminated string using the active default allocator.
+ * @param src Non-NULL NUL-terminated source string.
+ * @param out_str Non-NULL output pointer receiving the newly allocated copy.
+ * @return CMN_SUCCESS on success, error code otherwise.
+ */
+cmn_error_e cmn_strdup(const char *src, char **out_str) {
+  return cmn_error_map_cfc(cfc_strdup(NULL, src, out_str));
+}
 
 /**
  * @brief Safely formats and writes data to a string buffer.
@@ -85,7 +99,7 @@ cmn_error_e cmn_strcpy_s(char *dest, size_t dest_size, const char *src) {
  */
 cmn_error_e cmn_sprintf_s(char *dest, size_t dest_size, const char *format,
                           ...) {
-  int ret;
+  int written;
   va_list args;
 
   if (dest == NULL || format == NULL || dest_size == 0) {
@@ -93,34 +107,23 @@ cmn_error_e cmn_sprintf_s(char *dest, size_t dest_size, const char *format,
   }
 
   va_start(args, format);
-
-#if defined(_MSC_VER)
-  ret = vsprintf_s(dest, dest_size, format, args);
-#ifdef CMN_TESTING
-  if (g_cmn_mock_vsnprintf_fail)
-    ret = -1;
-#endif
-  va_end(args);
-  if (ret < 0) {
-    return CMN_ERR_IO;
-  }
+#if defined(_MSC_VER) && (_MSC_VER >= 1400)
+  written = _vsnprintf_s(dest, dest_size, _TRUNCATE, format, args);
 #else
-  ret = vsnprintf(dest, dest_size, format, args);
-#ifdef CMN_TESTING
-  if (g_cmn_mock_vsnprintf_fail)
-    ret = -1;
+  written = c89stringutils_vsnprintf(dest, dest_size, format, args);
 #endif
-
   va_end(args);
 
-  if (ret < 0 || (size_t)ret >= dest_size) {
-    return CMN_ERR_IO;
+#ifdef CMN_TESTING
+  if (g_cmn_mock_vsnprintf_fail != 0) {
+    written = -1;
   }
 #endif
+
+  if (written < 0 || (size_t)written >= dest_size) {
+    dest[0] = '\0';
+    return CMN_ERR_IO;
+  }
 
   return CMN_SUCCESS;
 }
-
-#if defined(__GNUC__) || defined(__clang__)
-#pragma GCC diagnostic pop
-#endif

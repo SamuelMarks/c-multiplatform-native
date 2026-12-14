@@ -10,10 +10,6 @@
 #include <string.h>
 /* clang-format on */
 
-#if defined(__clang__)
-#pragma clang diagnostic ignored "-Wdollar-in-identifier-extension"
-#endif
-
 /**
  * @file cmn_web_widget.c
  * @brief Web (Emscripten) DOM implementation of the widget ontology.

@@ -1,16 +1,16 @@
 #ifndef HELLO_WORLD_APP_H
 #define HELLO_WORLD_APP_H
 
-#ifdef __cplusplus
-extern "C" {
-#endif /* __cplusplus */
-
 /* clang-format off */
 #include "cmn/app.h"
 #include "cmn/layout.h"
 #include "cmn/widget.h"
 #include "cmn/error.h"
 /* clang-format on */
+
+#ifdef __cplusplus
+extern "C" {
+#endif /* __cplusplus */
 
 /**
  * @file app.h

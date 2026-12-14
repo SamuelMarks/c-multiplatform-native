@@ -24,13 +24,6 @@
 GREATEST_MAIN_DEFS();
 
 /**
- * @brief External test helper `cmn_mock_alloc_set`.
- * @param fail Whether to fail (1) or not (0).
- * @param count Number of allocations before failing.
- * @return CMN_SUCCESS on success.
- */
-extern cmn_error_e cmn_mock_alloc_set(int fail, int count);
-/**
  * @brief External test helper `app_main`.
  * @return CMN_SUCCESS on success, error code otherwise.
  */
@@ -420,7 +413,7 @@ TEST test_app_main(void) {
   int i;
   int succeeded = 0;
 
-  for (i = 0; i < 15; i++) {
+  for (i = 0; i < 64; i++) {
     cmn_error_e rc;
     ASSERT_EQ(CMN_SUCCESS, cmn_mock_alloc_set(1, i));
     rc = app_main();

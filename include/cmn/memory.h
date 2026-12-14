@@ -1,18 +1,20 @@
 #ifndef CMN_MEMORY_H
 #define CMN_MEMORY_H
 
+/* clang-format off */
+#include <stddef.h>
+#include "cmn/error.h"
+#include "cfc/memory.h"
+/* clang-format on */
+
 #ifdef __cplusplus
 extern "C" {
 #endif /* __cplusplus */
 
-/* clang-format off */
-#include "cmn/error.h"
-#include <stddef.h>
-/* clang-format on */
-
 /**
  * @file memory.h
- * @brief Memory allocation and deallocation functions.
+ * @brief Memory allocation and deallocation functions bridged directly to
+ * `cfc_allocator_t`.
  */
 
 /**
@@ -20,6 +22,25 @@ extern "C" {
  * @brief Memory Management module.
  * @{
  */
+
+/**
+ * @brief Sets or resets the process-wide `cfc_allocator_t` used by both `cmn`
+ * and `c-frontend-core`.
+ * @param alloc Custom allocator vtable to copy, or NULL to restore the CRT
+ * default allocator.
+ * @return CMN_SUCCESS on success, or CMN_ERR_INVAL if `alloc` has any NULL
+ * callback.
+ */
+CMN_NO_DISCARD cmn_error_e
+cmn_allocator_set_default(const cfc_allocator_t *alloc);
+
+/**
+ * @brief Copies the active process-wide `cfc_allocator_t` into `out_alloc`.
+ * @param out_alloc Non-NULL output struct receiving the active allocator.
+ * @return CMN_SUCCESS on success, or CMN_ERR_INVAL if `out_alloc` is NULL.
+ */
+CMN_NO_DISCARD cmn_error_e
+cmn_allocator_get_default(cfc_allocator_t *out_alloc);
 
 /**
  * @brief Allocates uninitialized memory.
@@ -57,7 +78,8 @@ CMN_NO_DISCARD cmn_error_e cmn_free(void **ptr);
 
 #ifdef CMN_TESTING
 /**
- * @brief Configures mock allocation failure for testing OOM conditions.
+ * @brief Configures mock allocation failure for testing OOM conditions across
+ * both `cmn_*` and `cfc_*` subsystems.
  * @param fail Whether to fail (1) or not (0).
  * @param count How many allocations to wait before failing.
  * @return CMN_SUCCESS on success, error code otherwise.

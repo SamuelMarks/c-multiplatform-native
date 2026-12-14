@@ -1,17 +1,18 @@
 #ifndef CMN_INTERNAL_H
 #define CMN_INTERNAL_H
 
-#ifdef __cplusplus
-extern "C" {
-#endif /* __cplusplus */
-
 /* clang-format off */
 #include "cmn/a11y_i18n.h"
 #include "cmn/error.h"
 #include "cmn/types.h"
 #include "cmn/widget.h"
 #include "cmn/layout.h"
+#include "cfc/cva.h"
 /* clang-format on */
+
+#ifdef __cplusplus
+extern "C" {
+#endif /* __cplusplus */
 
 /**
  * @file cmn_internal.h
@@ -83,7 +84,18 @@ typedef struct cmn_widget_header_s {
   int popup_y;                           /**< Last menu popup Y coordinate. */
   cmn_a11y_role_e a11y_role;             /**< Accessibility role. */
   int a11y_tabindex;                     /**< Accessibility tab index. */
+  void **bound_widget_ref; /**< Optional binding slot nulled on destroy. */
 } cmn_widget_header_t;
+
+/**
+ * @brief Dispatches a CVA view-to-model value change notification if `widget`
+ * has an active `cfc_cva_t` listener registered.
+ * @param widget Widget instance pointer.
+ * @param value Updated widget payload value.
+ * @return CMN_SUCCESS on success, or percolated CVA listener error.
+ */
+CMN_NO_DISCARD cmn_error_e cmn_cva_fire_change(void *widget,
+                                               cfc_signal_payload_u value);
 
 /**
  * @brief Base widget structure wrapping `cmn_widget_header_t`.
@@ -149,6 +161,7 @@ struct cmn_flex_s {
   struct cmn_flex_breakpoint_s
       breakpoints[CMN_LAYOUT_MAX_BREAKPOINTS]; /**< Responsive rules. */
   size_t breakpoint_count;                     /**< Number of breakpoints. */
+  cmn_bool_t is_rtl; /**< Horizontal RTL mirroring active flag. */
 };
 
 /**
@@ -193,6 +206,7 @@ struct cmn_grid_s {
   struct cmn_grid_breakpoint_s
       breakpoints[CMN_LAYOUT_MAX_BREAKPOINTS]; /**< Responsive rules. */
   size_t breakpoint_count;                     /**< Number of breakpoints. */
+  cmn_bool_t is_rtl; /**< Horizontal RTL mirroring active flag. */
 };
 
 /** @brief Maximum items in pop-up, combo, list box, or tabs widgets. */

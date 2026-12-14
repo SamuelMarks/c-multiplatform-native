@@ -1,20 +1,13 @@
 /* clang-format off */
 #include "greatest.h"
 #include "app.h"
+#include "cmn/memory.h"
 /* clang-format on */
 
 /**
  * @file test_main.c
  * @brief Behavioral unit tests for the Hello World 3-row GUI counter app.
  */
-
-/**
- * @brief External test helper `cmn_mock_alloc_set`.
- * @param fail Whether to fail (1) or not (0).
- * @param count Number of allocations before failing.
- * @return CMN_SUCCESS on success.
- */
-extern cmn_error_e cmn_mock_alloc_set(int fail, int count);
 
 /**
  * @brief Tests `hello_world_app_init`, `hello_world_app_run`, and

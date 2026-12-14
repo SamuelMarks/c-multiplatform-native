@@ -1,6 +1,5 @@
 /* clang-format off */
 #include "greatest.h"
-#include "test_nulls.h"
 #include "cmn/a11y_i18n.h"
 #include "cmn/app.h"
 #include "cmn/automation.h"
@@ -24,7 +23,7 @@
  * functions returns `CMN_ERR_INVAL`.
  * @return Greatest test result code.
  */
-TEST run_test_nulls(void) {
+TEST test_nulls_all(void) {
   /* app */
   ASSERT_EQ(CMN_ERR_INVAL, cmn_app_create(NULL));
   ASSERT_EQ(CMN_ERR_INVAL, cmn_app_run(NULL));
@@ -344,4 +343,4 @@ TEST run_test_nulls(void) {
 /**
  * @brief Test suite running all NULL argument validation tests.
  */
-SUITE(nulls_suite) { RUN_TEST(run_test_nulls); }
+SUITE(nulls_suite) { RUN_TEST(test_nulls_all); }

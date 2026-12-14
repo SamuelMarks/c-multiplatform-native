@@ -1,14 +1,14 @@
 #ifndef CMN_SCREENSHOT_GEN_H
 #define CMN_SCREENSHOT_GEN_H
 
-#ifdef __cplusplus
-extern "C" {
-#endif /* __cplusplus */
-
 /* clang-format off */
 #include "cmn/error.h"
 #include "cmn/types.h"
 /* clang-format on */
+
+#ifdef __cplusplus
+extern "C" {
+#endif /* __cplusplus */
 
 /**
  * @file screenshot_gen.h

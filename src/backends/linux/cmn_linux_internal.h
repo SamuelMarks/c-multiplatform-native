@@ -1,10 +1,6 @@
 #ifndef CMN_LINUX_INTERNAL_H
 #define CMN_LINUX_INTERNAL_H
 
-#ifdef __cplusplus
-extern "C" {
-#endif /* __cplusplus */
-
 /* clang-format off */
 #include "cmn_internal.h"
 #include "cmn/app.h"
@@ -20,6 +16,10 @@ typedef int gboolean;
 typedef void *gpointer;
 #endif
 /* clang-format on */
+
+#ifdef __cplusplus
+extern "C" {
+#endif /* __cplusplus */
 
 /**
  * @file cmn_linux_internal.h

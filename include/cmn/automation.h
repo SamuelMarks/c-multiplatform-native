@@ -1,15 +1,15 @@
 #ifndef CMN_AUTOMATION_H
 #define CMN_AUTOMATION_H
 
-#ifdef __cplusplus
-extern "C" {
-#endif /* __cplusplus */
-
 /* clang-format off */
 #include "cmn/error.h"
 #include "cmn/types.h"
 #include "cmn/widget.h"
 /* clang-format on */
+
+#ifdef __cplusplus
+extern "C" {
+#endif /* __cplusplus */
 
 /**
  * @file automation.h

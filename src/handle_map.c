@@ -101,8 +101,7 @@ cmn_error_e cmn_handle_map_mock_mutex_free_set(int fail) {
   (g_cmn_mock_mutex_lock_fail ? -1 : abstract_http_mutex_lock(x))
 /** @brief Test macro wrapping `abstract_http_mutex_unlock`. */
 #define abstract_http_mutex_unlock(x)                                          \
-  ((abstract_http_mutex_unlock(x) != 0 || g_cmn_mock_mutex_unlock_fail) ? -1   \
-                                                                        : 0)
+  ((abstract_http_mutex_unlock(x)) | (g_cmn_mock_mutex_unlock_fail ? -1 : 0))
 /** @brief Test macro wrapping `abstract_http_mutex_free`. */
 #define abstract_http_mutex_free(x)                                            \
   (g_cmn_mock_mutex_free_fail ? -1 : abstract_http_mutex_free(x))

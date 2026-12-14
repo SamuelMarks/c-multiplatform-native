@@ -10,15 +10,6 @@
  * @brief Unit tests for `cmn_handle_map` thread-safe native handle mapping.
  */
 
-/** @brief External test helper `cmn_handle_map_mock_mutex_init_set`. */
-extern cmn_error_e cmn_handle_map_mock_mutex_init_set(int fail);
-/** @brief External test helper `cmn_handle_map_mock_mutex_lock_set`. */
-extern cmn_error_e cmn_handle_map_mock_mutex_lock_set(int fail);
-/** @brief External test helper `cmn_handle_map_mock_mutex_unlock_set`. */
-extern cmn_error_e cmn_handle_map_mock_mutex_unlock_set(int fail);
-/** @brief External test helper `cmn_handle_map_mock_mutex_free_set`. */
-extern cmn_error_e cmn_handle_map_mock_mutex_free_set(int fail);
-
 TEST test_handle_map_init_and_cleanup(void) {
   ASSERT_EQ(CMN_SUCCESS, cmn_handle_map_init());
 

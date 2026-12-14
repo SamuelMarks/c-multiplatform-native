@@ -48,6 +48,12 @@ CMakeUserPresets.json
 build/
 build_*/
 build-*/
+build_appleclang
+build_clang
+build_gcc
+build_msvc_wine_shared
+build_msvc_wine_static
+build_wasm
 out/
 bin/
 

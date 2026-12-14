@@ -1,14 +1,14 @@
 #ifndef CMN_LAYOUT_H
 #define CMN_LAYOUT_H
 
-#ifdef __cplusplus
-extern "C" {
-#endif /* __cplusplus */
-
 /* clang-format off */
 #include "cmn/error.h"
 #include "cmn/types.h"
 /* clang-format on */
+
+#ifdef __cplusplus
+extern "C" {
+#endif /* __cplusplus */
 
 /**
  * @file layout.h
@@ -665,6 +665,58 @@ CMN_NO_DISCARD cmn_error_e cmn_window_get_size(const cmn_window_t *window,
  */
 CMN_NO_DISCARD cmn_error_e cmn_window_set_on_resize(
     cmn_window_t *window, cmn_window_resize_fn on_resize, void *userdata);
+
+/* --- Right-To-Left (RTL) Mirroring & Reactive I18n Binding --- */
+
+/**
+ * @brief Opaque reactive binding linking a `cmn_flex_t` or `cmn_grid_t`
+ * container to the active `cfc_i18n_t` locale's RTL signal.
+ */
+typedef struct cmn_layout_rtl_binding_s cmn_layout_rtl_binding_t;
+
+/**
+ * @brief Sets the horizontal Right-To-Left (RTL) mirroring mode on a
+ * `cmn_flex_t *` or `cmn_grid_t *` container.
+ * @param layout_container Non-NULL `cmn_flex_t *` or `cmn_grid_t *` container.
+ * @param is_rtl `CMN_TRUE` to mirror horizontal coordinates for RTL locales,
+ * `CMN_FALSE` for standard LTR layout.
+ * @return CMN_SUCCESS on success, or CMN_ERR_INVAL if `layout_container` is
+ * invalid.
+ */
+CMN_NO_DISCARD cmn_error_e cmn_layout_set_rtl(void *layout_container,
+                                              cmn_bool_t is_rtl);
+
+/**
+ * @brief Queries whether horizontal Right-To-Left (RTL) mirroring is enabled on
+ * a `cmn_flex_t *` or `cmn_grid_t *` container.
+ * @param layout_container Non-NULL `cmn_flex_t *` or `cmn_grid_t *` container.
+ * @param out_is_rtl Non-NULL output pointer receiving `CMN_TRUE` or
+ * `CMN_FALSE`.
+ * @return CMN_SUCCESS on success, or CMN_ERR_INVAL on invalid arguments.
+ */
+CMN_NO_DISCARD cmn_error_e cmn_layout_get_rtl(const void *layout_container,
+                                              cmn_bool_t *out_is_rtl);
+
+/**
+ * @brief Reactively binds a `cmn_flex_t *` or `cmn_grid_t *` container to the
+ * process-wide `cfc_i18n_t` RTL signal (`cfc_i18n_get_rtl_signal`),
+ * automatically flipping horizontal layout directionality and recomputing child
+ * bounds whenever the active locale switches between LTR and RTL.
+ * @param layout_container Non-NULL `cmn_flex_t *` or `cmn_grid_t *` container.
+ * @param out_binding Non-NULL output pointer receiving the created binding.
+ * @return CMN_SUCCESS on success, error code otherwise.
+ */
+CMN_NO_DISCARD cmn_error_e cmn_layout_bind_i18n_rtl(
+    void *layout_container, cmn_layout_rtl_binding_t **out_binding);
+
+/**
+ * @brief Unbinds and destroys a reactive RTL layout binding created by
+ * `cmn_layout_bind_i18n_rtl` and sets `*binding = NULL`.
+ * @param binding Non-NULL address of a `cmn_layout_rtl_binding_t *` pointer.
+ * @return CMN_SUCCESS on success, error code otherwise.
+ */
+CMN_NO_DISCARD cmn_error_e
+cmn_layout_rtl_binding_destroy(cmn_layout_rtl_binding_t **binding);
 
 /** @} */
 

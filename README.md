@@ -126,12 +126,12 @@ cmake .. -Dcmn_LTO=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build .
 ```
 
-Dependencies are automatically fetched via CMake `FetchContent`:
-- [c-ci](https://github.com/SamuelMarks/c-ci)
-- [c-fs](https://github.com/SamuelMarks/c-fs)
-- [c-abstract-http](https://github.com/SamuelMarks/c-abstract-http)
+Dependencies are resolved automatically via CMake `FetchContent` (checking sibling `../<project>` directories first, with fallback to `master` on GitHub):
+- [c-frontend-core](https://github.com/SamuelMarks/c-frontend-core)
 - [c-orm](https://github.com/SamuelMarks/c-orm)
-- [cdd-c](https://github.com/SamuelMarks/cdd-c)
+- [c-abstract-http](https://github.com/SamuelMarks/c-abstract-http)
+- [c89stringutils](https://github.com/offscale/c89stringutils)
+- [c-fs](https://github.com/SamuelMarks/c-fs) *(used by `examples/screenshot_gen`)*
 
 ## 💡 Example Usage
 
@@ -306,6 +306,7 @@ flowchart TD
 
     CMN["c-multiplatform-native (Native Widgets)"]
     CMP["c-multiplatform (Immediate Mode / CSS)"]
+    CFC["c-frontend-core (Headless Reactive Core)"]
     CRF["c-rest-framework (Backend / REST API)"]
 
     HTTP["c-abstract-http"]
@@ -317,15 +318,18 @@ flowchart TD
     UTILS["c89stringutils"]
     SPAN["c-str-span"]
 
+    CMN --> CFC
     CMN --> HTTP
-    CMN --> FS
     CMN --> ORM
-    CMN --> CDD
+    CMN --> UTILS
 
-    CMP --> HTTP
-    CMP --> FS
-    CMP --> ORM
-    CMP --> CDD
+    CMP --> CFC
+    CFC --> HTTP
+    CFC --> FS
+    CFC --> ORM
+    CFC --> CDD
+    CFC --> UTILS
+    CFC --> SPAN
 
     CRF --> HTTP
     CRF --> FS
@@ -341,6 +345,7 @@ flowchart TD
 | :--- | :--- | :--- |
 | **[c-multiplatform-native](https://github.com/SamuelMarks/c-multiplatform-native)** | Retained-mode cross-platform GUI framework wrapping native OS widgets (Win32, Cocoa, GTK, UIKit, Android, Web DOM). | [![CI](https://github.com/SamuelMarks/c-multiplatform-native/actions/workflows/ci.yml/badge.svg)](https://github.com/SamuelMarks/c-multiplatform-native/actions/workflows/ci.yml) |
 | **[c-multiplatform](https://github.com/SamuelMarks/c-multiplatform)** | Immediate-mode / custom-rendered GUI framework in ANSI C with a full W3C CSS layout engine, Headless CDK, and Material 3 support. | [![CI](https://github.com/SamuelMarks/c-multiplatform/actions/workflows/ci.yml/badge.svg)](https://github.com/SamuelMarks/c-multiplatform/actions/workflows/ci.yml) |
+| **[c-frontend-core](https://github.com/SamuelMarks/c-frontend-core)** | Headless reactive frontend core (Signals, Router, Forms/CVA, Room Sync/Paging, Preferences, I18n) shared across C GUI targets. | [![CI](https://github.com/SamuelMarks/c-frontend-core/actions/workflows/ci.yml/badge.svg)](https://github.com/SamuelMarks/c-frontend-core/actions/workflows/ci.yml) |
 | **[c-rest-framework](https://github.com/SamuelMarks/c-rest-framework)** | Full-featured C REST backend framework that reuses `c-orm`, `c-abstract-http`, `c-fs`, `cdd-c`, etc.—native on Windows, Linux, macOS, BSD, DOS, and Cygwin. | [![CI](https://github.com/SamuelMarks/c-rest-framework/actions/workflows/ci.yml/badge.svg)](https://github.com/SamuelMarks/c-rest-framework/actions/workflows/ci.yml) |
 | **[c-orm](https://github.com/SamuelMarks/c-orm)** | Portable C ORM (PostgreSQL, SQLite, MySQL) with Alembic/Diesel-style migrations—shared between `c-rest-framework` on the server and `cmn/room.h` on the client. | [![CI](https://github.com/SamuelMarks/c-orm/actions/workflows/ci.yml/badge.svg)](https://github.com/SamuelMarks/c-orm/actions/workflows/ci.yml) |
 | **[c-abstract-http](https://github.com/SamuelMarks/c-abstract-http)** | Cross-platform HTTP/HTTPS interface reusing native OS stacks (WinHTTP/WinINet, Apple CommonCrypto/NSURLSession, Android, libsoup) with libcurl fallback. | [![CI](https://github.com/SamuelMarks/c-abstract-http/actions/workflows/ci.yml/badge.svg)](https://github.com/SamuelMarks/c-abstract-http/actions/workflows/ci.yml) |

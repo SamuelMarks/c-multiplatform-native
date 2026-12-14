@@ -1,12 +1,14 @@
 /* clang-format off */
-#include "greatest.h"
-#include "cmn/string_safe.h"
 #include <string.h>
+#include "greatest.h"
+#include "cmn/memory.h"
+#include "cmn/string_safe.h"
 /* clang-format on */
 
 /**
  * @file test_string_safe.c
- * @brief Unit tests for `cmn_strcpy_s` and `cmn_sprintf_s`.
+ * @brief Unit tests for `cmn_strcpy_s`, `cmn_strncpy_s`, `cmn_strcat_s`,
+ * `cmn_strdup`, and `cmn_sprintf_s`.
  */
 
 /**
@@ -38,10 +40,48 @@ TEST test_strcpy_s_invalid(void) {
  * @return Greatest test result code.
  */
 TEST test_strcpy_s_truncate(void) {
-#if !defined(_MSC_VER)
   char buf[5];
   ASSERT_EQ(CMN_ERR_IO, cmn_strcpy_s(buf, sizeof(buf), "Hello, World!"));
-#endif
+  ASSERT_STR_EQ("", buf);
+  PASS();
+}
+
+/**
+ * @brief Tests `cmn_strncpy_s`, `cmn_strcat_s`, and `cmn_strdup`.
+ * @return Greatest test result code.
+ */
+TEST test_strncpy_strcat_strdup(void) {
+  char buf[12];
+  char *dup = NULL;
+
+  /* cmn_strncpy_s */
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_strncpy_s(NULL, sizeof(buf), "abcdef", 3));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_strncpy_s(buf, 0, "abcdef", 3));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_strncpy_s(buf, sizeof(buf), NULL, 3));
+  ASSERT_EQ(CMN_SUCCESS, cmn_strncpy_s(buf, sizeof(buf), "abcdef", 3));
+  ASSERT_STR_EQ("abc", buf);
+  ASSERT_EQ(CMN_ERR_IO, cmn_strncpy_s(buf, 4, "abcdefghij", 8));
+
+  /* cmn_strcat_s */
+  ASSERT_EQ(CMN_SUCCESS, cmn_strcpy_s(buf, sizeof(buf), "Hi"));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_strcat_s(NULL, sizeof(buf), "!"));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_strcat_s(buf, 0, "!"));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_strcat_s(buf, sizeof(buf), NULL));
+  ASSERT_EQ(CMN_SUCCESS, cmn_strcat_s(buf, sizeof(buf), " there!"));
+  ASSERT_STR_EQ("Hi there!", buf);
+  ASSERT_EQ(CMN_ERR_IO, cmn_strcat_s(buf, sizeof(buf), " overflow"));
+
+  /* cmn_strdup */
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_strdup(NULL, &dup));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_strdup("abc", NULL));
+  ASSERT_EQ(CMN_SUCCESS, cmn_mock_alloc_set(1, 0));
+  ASSERT_EQ(CMN_ERR_NOMEM, cmn_strdup("abc", &dup));
+  ASSERT_EQ(CMN_SUCCESS, cmn_mock_alloc_set(0, 0));
+  ASSERT_EQ(CMN_SUCCESS, cmn_strdup("copied!", &dup));
+  ASSERT(dup != NULL);
+  ASSERT_STR_EQ("copied!", dup);
+  ASSERT_EQ(CMN_SUCCESS, cmn_free((void **)&dup));
+
   PASS();
 }
 
@@ -63,8 +103,8 @@ TEST test_sprintf_s_valid(void) {
  */
 TEST test_sprintf_s_invalid(void) {
   char buf[20];
-  ASSERT_EQ(CMN_ERR_INVAL, cmn_sprintf_s(NULL, sizeof(buf), "Hello"));
-  ASSERT_EQ(CMN_ERR_INVAL, cmn_sprintf_s(buf, 0, "Hello"));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_sprintf_s(NULL, sizeof(buf), "%s", "Hello"));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_sprintf_s(buf, 0, "%s", "Hello"));
   ASSERT_EQ(CMN_ERR_INVAL, cmn_sprintf_s(buf, sizeof(buf), NULL));
   PASS();
 }
@@ -74,15 +114,11 @@ TEST test_sprintf_s_invalid(void) {
  * @return Greatest test result code.
  */
 TEST test_sprintf_s_truncate(void) {
-#if !defined(_MSC_VER)
   char buf[5];
   ASSERT_EQ(CMN_ERR_IO, cmn_sprintf_s(buf, sizeof(buf), "Hello, %s!", "World"));
-#endif
+  ASSERT_STR_EQ("", buf);
   PASS();
 }
-
-/** @brief External test helper `cmn_mock_vsnprintf_set`. */
-extern cmn_error_e cmn_mock_vsnprintf_set(int fail);
 
 /**
  * @brief Tests `cmn_sprintf_s` when `vsnprintf` returns a negative encoding
@@ -90,12 +126,10 @@ extern cmn_error_e cmn_mock_vsnprintf_set(int fail);
  * @return Greatest test result code.
  */
 TEST test_sprintf_s_encoding_error(void) {
-#if !defined(_MSC_VER)
   char buf[64];
   ASSERT_EQ(CMN_SUCCESS, cmn_mock_vsnprintf_set(1));
-  ASSERT_EQ(CMN_ERR_IO, cmn_sprintf_s(buf, sizeof(buf), "Hello"));
+  ASSERT_EQ(CMN_ERR_IO, cmn_sprintf_s(buf, sizeof(buf), "%s", "Hello"));
   ASSERT_EQ(CMN_SUCCESS, cmn_mock_vsnprintf_set(0));
-#endif
   PASS();
 }
 
@@ -106,6 +140,7 @@ SUITE(string_safe_suite) {
   RUN_TEST(test_strcpy_s_valid);
   RUN_TEST(test_strcpy_s_invalid);
   RUN_TEST(test_strcpy_s_truncate);
+  RUN_TEST(test_strncpy_strcat_strdup);
   RUN_TEST(test_sprintf_s_valid);
   RUN_TEST(test_sprintf_s_invalid);
   RUN_TEST(test_sprintf_s_truncate);

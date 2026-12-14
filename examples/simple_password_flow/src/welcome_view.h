@@ -1,16 +1,16 @@
 #ifndef WELCOME_VIEW_H
 #define WELCOME_VIEW_H
 
-#ifdef __cplusplus
-extern "C" {
-#endif /* __cplusplus */
-
 /* clang-format off */
 #include <cmn/error.h>
 #include "app_state.h"
 #include <cmn/layout.h>
 #include <cmn/widget.h>
 /* clang-format on */
+
+#ifdef __cplusplus
+extern "C" {
+#endif /* __cplusplus */
 
 /**
  * @file welcome_view.h

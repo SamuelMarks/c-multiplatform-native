@@ -1,10 +1,6 @@
 #ifndef ROOM_EXAMPLE_APP_H
 #define ROOM_EXAMPLE_APP_H
 
-#ifdef __cplusplus
-extern "C" {
-#endif /* __cplusplus */
-
 /* clang-format off */
 #include "cmn/error.h"
 #include "cmn/layout.h"
@@ -12,10 +8,14 @@ extern "C" {
 #include "cmn/widget.h"
 /* clang-format on */
 
+#ifdef __cplusplus
+extern "C" {
+#endif /* __cplusplus */
+
 /**
  * @file room_app.h
- * @brief Room ORM task entity and responsive Grid/Flexbox workflow
- * declarations.
+ * @brief Room ORM task entity, cdd-c JSON offline sync, reactive paging table
+ * binding, and responsive Grid/Flexbox workflow declarations.
  */
 
 /**
@@ -33,10 +33,11 @@ struct task_s {
 };
 
 /**
- * @brief Executes the Room ORM example workflow (create table, insert task,
- * query task by ID, and lay out the task row inside a responsive CSS Grid and
- * Flexbox container).
- * @param out_found_id Optional output pointer receiving the queried task ID.
+ * @brief Executes the Room ORM example workflow (create table, bind reactive
+ * paginated `cmn_tableview_t`, insert local task, serialize via `cdd-c` JSON,
+ * run offline-first `cmn_room_sync_run`, query task by ID, and compute
+ * responsive CSS Grid and Flexbox layout).
+ * @param out_found_id Non-NULL output pointer receiving the queried task ID.
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 CMN_NO_DISCARD cmn_error_e room_example_run(int32_t *out_found_id);

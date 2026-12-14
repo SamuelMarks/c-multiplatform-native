@@ -1,16 +1,16 @@
 #ifndef CMN_MACOS_INTERNAL_H
 #define CMN_MACOS_INTERNAL_H
 
-#ifdef __cplusplus
-extern "C" {
-#endif /* __cplusplus */
-
 /* clang-format off */
 #include "cmn_internal.h"
 #include "cmn/app.h"
 #include "cmn/widget.h"
 #include <Cocoa/Cocoa.h>
 /* clang-format on */
+
+#ifdef __cplusplus
+extern "C" {
+#endif /* __cplusplus */
 
 /**
  * @file cmn_macos_internal.h

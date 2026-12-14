@@ -174,3 +174,17 @@ cmn_error_e cmn_app_post_task(cmn_app_t *app, cmn_error_e (*task)(void *),
 #endif
   return cmn_linux_idle_task(td);
 }
+
+#if defined(CMN_TESTING) && defined(__APPLE__)
+/**
+ * @brief Stub delegate exercise hook when built with headless backend on macOS.
+ * @param app The application instance.
+ * @return CMN_SUCCESS on success, CMN_ERR_INVAL if app is NULL.
+ */
+cmn_error_e cmn_macos_test_exercise_delegate(cmn_app_t *app) {
+  if (app == NULL) {
+    return CMN_ERR_INVAL;
+  }
+  return CMN_SUCCESS;
+}
+#endif

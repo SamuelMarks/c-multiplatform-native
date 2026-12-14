@@ -2,6 +2,7 @@
 #include "greatest.h"
 #include "../src/cmn_internal.h"
 #include "cmn/app.h"
+#include "cmn/memory.h"
 #include "cmn/string_safe.h"
 #include "cmn/widget.h"
 #include <string.h>
@@ -13,15 +14,6 @@
  * @brief Behavioral unit tests for application lifecycle, windows, menus,
  * file pickers, polymorphic widget handles, and type-safe upcasts.
  */
-
-/** @brief External test helper `cmn_mock_alloc_set`. */
-extern cmn_error_e cmn_mock_alloc_set(int fail, int count);
-/** @brief External test helper `cmn_mock_filepicker_show_dialog_set`. */
-extern cmn_error_e cmn_mock_filepicker_show_dialog_set(int bypass);
-#ifdef __APPLE__
-/** @brief External test helper `cmn_macos_test_exercise_delegate`. */
-extern cmn_error_e cmn_macos_test_exercise_delegate(cmn_app_t *app);
-#endif
 
 /**
  * @brief Task callback that stops the application event loop.
@@ -332,9 +324,6 @@ TEST test_app_lifecycle(void) {
 
   PASS();
 }
-
-/** @brief External test helper `cmn_mock_textview_get_text_set`. */
-extern cmn_error_e cmn_mock_textview_get_text_set(int fail);
 
 /**
  * @brief Tests multi-line `cmn_textview_t` operations and content verification.
@@ -1616,6 +1605,167 @@ TEST test_extended_widget_properties(void) {
 }
 
 /**
+ * @brief Callback returning `CMN_ERR_IO` to verify widget event error
+ * percolation.
+ * @param userdata Unused callback context.
+ * @return Always `CMN_ERR_IO`.
+ */
+static cmn_error_e widget_failing_event_cb(void *userdata) {
+  if (userdata != NULL) {
+    *(int *)userdata += 1;
+  }
+  return CMN_ERR_IO;
+}
+
+/**
+ * @brief Exercises remaining validation, error-percolation, and boundary
+ * branches across `src/widget.c`.
+ */
+TEST test_widget_full_branch_coverage(void) {
+  cmn_app_t *app = NULL;
+  cmn_filepicker_t *fp = NULL;
+  cmn_checkbox_t *cb = NULL;
+  cmn_checkbox_t *null_cb = NULL;
+  cmn_slider_t *sl = NULL;
+  cmn_progress_t *pr = NULL;
+  cmn_listbox_t *lb = NULL;
+  cmn_splitview_t *sv = NULL;
+  cmn_menu_t *menu = NULL;
+  cmn_label_t *lbl = NULL;
+  cmn_textbox_t *tb = NULL;
+  cmn_textview_t *txv = NULL;
+  cmn_view_t *view = NULL;
+  cmn_button_t *btn = NULL;
+  cmn_bool_t bval = CMN_FALSE;
+  cmn_rect_t bad_h_rect = {0, 0, 10, -5};
+  cmn_edges_t pad_bad_right = {1, -1, 1, 1};
+  cmn_edges_t pad_bad_bottom = {1, 1, -1, 1};
+  cmn_edges_t pad_bad_left = {1, 1, 1, -1};
+  const char *exts[1] = {"txt"};
+  int err_hits = 0;
+
+  ASSERT_EQ(CMN_SUCCESS, cmn_app_create(&app));
+  ASSERT_EQ(CMN_SUCCESS, cmn_filepicker_create(&fp));
+  ASSERT_EQ(CMN_SUCCESS, cmn_checkbox_create(&cb));
+  ASSERT_EQ(CMN_SUCCESS, cmn_slider_create(&sl));
+  ASSERT_EQ(CMN_SUCCESS, cmn_progress_create(&pr));
+  ASSERT_EQ(CMN_SUCCESS, cmn_listbox_create(&lb));
+  ASSERT_EQ(CMN_SUCCESS, cmn_splitview_create_horizontal(&sv));
+  ASSERT_EQ(CMN_SUCCESS, cmn_menu_create(&menu));
+  ASSERT_EQ(CMN_SUCCESS, cmn_label_create(&lbl));
+  ASSERT_EQ(CMN_SUCCESS, cmn_textbox_create(&tb));
+  ASSERT_EQ(CMN_SUCCESS, cmn_textview_create(&txv));
+  ASSERT_EQ(CMN_SUCCESS, cmn_view_create(&view));
+  ASSERT_EQ(CMN_SUCCESS, cmn_button_create(&btn));
+
+  /* L150 & L164: filepicker is non-visual widget; invalid magic header check */
+  {
+    int bogus_hdr[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+    ASSERT_EQ(CMN_ERR_INVAL,
+              cmn_checkbox_set_text((cmn_checkbox_t *)(void *)bogus_hdr, "x"));
+  }
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_widget_set_enabled(fp, CMN_TRUE));
+
+  /* L221: destroy_extended_widget with non-NULL pointer to NULL handle */
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_checkbox_destroy(&null_cb));
+
+  /* L543-544 & L1089-1090: callback error percolation */
+  ASSERT_EQ(CMN_SUCCESS,
+            cmn_checkbox_set_on_toggle(cb, widget_failing_event_cb, &err_hits));
+  ASSERT_EQ(CMN_ERR_IO, cmn_checkbox_trigger_toggle(cb));
+  ASSERT_EQ(1, err_hits);
+
+  ASSERT_EQ(CMN_SUCCESS,
+            cmn_slider_set_on_moved(sl, widget_failing_event_cb, &err_hits));
+  ASSERT_EQ(CMN_ERR_IO, cmn_slider_trigger_moved(sl));
+  ASSERT_EQ(2, err_hits);
+
+  /* L1180: invalid cmn_bool_t on progress indeterminate */
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_progress_set_indeterminate(pr, (cmn_bool_t)2));
+  ASSERT_EQ(CMN_SUCCESS, cmn_progress_set_indeterminate(pr, CMN_FALSE));
+  ASSERT_EQ(CMN_SUCCESS, cmn_progress_set_indeterminate(pr, CMN_TRUE));
+
+  /* L1790, L1881, L1915: listbox remove_item selection branches & bool checks
+   */
+  ASSERT_EQ(CMN_SUCCESS, cmn_listbox_add_item(lb, "A"));
+  ASSERT_EQ(CMN_SUCCESS, cmn_listbox_add_item(lb, "B"));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_listbox_set_checkable(lb, (cmn_bool_t)2));
+  ASSERT_EQ(CMN_SUCCESS, cmn_listbox_set_checkable(lb, CMN_FALSE));
+  ASSERT_EQ(CMN_SUCCESS, cmn_listbox_set_checkable(lb, CMN_TRUE));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_listbox_set_checked(lb, 0, (cmn_bool_t)2));
+  ASSERT_EQ(CMN_SUCCESS, cmn_listbox_set_checked(lb, 0, CMN_FALSE));
+  ASSERT_EQ(CMN_SUCCESS, cmn_listbox_set_checked(lb, 0, CMN_TRUE));
+  ASSERT_EQ(CMN_SUCCESS, cmn_listbox_set_selected(lb, 0));
+  /* Remove item 1 while selected == 0 (< new count 1) */
+  ASSERT_EQ(CMN_SUCCESS, cmn_listbox_remove_item(lb, 1));
+  /* Remove last remaining item 0 (new count == 0) */
+  ASSERT_EQ(CMN_SUCCESS, cmn_listbox_remove_item(lb, 0));
+
+  /* L3085 & L3104: splitview pane_index == 1 and invalid pane_index / bool */
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_splitview_set_pane_visible(sv, 2, CMN_TRUE));
+  ASSERT_EQ(CMN_ERR_INVAL,
+            cmn_splitview_set_pane_visible(sv, 0, (cmn_bool_t)2));
+  ASSERT_EQ(CMN_ERR_INVAL,
+            cmn_splitview_set_pane_visible(sv, 1, (cmn_bool_t)2));
+  ASSERT_EQ(CMN_SUCCESS, cmn_splitview_set_pane_visible(sv, 0, CMN_FALSE));
+  ASSERT_EQ(CMN_SUCCESS, cmn_splitview_set_pane_visible(sv, 0, CMN_TRUE));
+  ASSERT_EQ(CMN_SUCCESS, cmn_splitview_set_pane_visible(sv, 1, CMN_FALSE));
+  ASSERT_EQ(CMN_SUCCESS, cmn_splitview_set_pane_visible(sv, 1, CMN_TRUE));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_splitview_get_pane_visible(sv, 2, &bval));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_splitview_get_pane_visible(sv, 0, NULL));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_splitview_get_pane_visible(sv, 1, NULL));
+  ASSERT_EQ(CMN_SUCCESS, cmn_splitview_get_pane_visible(sv, 0, &bval));
+  ASSERT_EQ(CMN_SUCCESS, cmn_splitview_get_pane_visible(sv, 1, &bval));
+  ASSERT_EQ(CMN_TRUE, bval);
+
+  /* L3496: menu_set_item_enabled with CMN_TRUE */
+  ASSERT_EQ(CMN_SUCCESS, cmn_menu_add_separator(menu));
+  ASSERT_EQ(CMN_SUCCESS, cmn_menu_set_item_enabled(menu, 0, CMN_TRUE));
+
+  /* L3631: filepicker_set_filetypes with count == 0 and count > 0, NULL */
+  ASSERT_EQ(CMN_SUCCESS, cmn_filepicker_set_filetypes(fp, NULL, 0));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_filepicker_set_filetypes(fp, NULL, 1));
+  ASSERT_EQ(CMN_SUCCESS, cmn_filepicker_set_filetypes(fp, exts, 1));
+
+  /* L3734, L3854, L3887, L3921, L4059, L4421: remaining bool & range branches
+   */
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_label_set_multiline(lbl, (cmn_bool_t)2));
+  ASSERT_EQ(CMN_SUCCESS, cmn_label_set_multiline(lbl, CMN_FALSE));
+  ASSERT_EQ(CMN_SUCCESS, cmn_label_set_multiline(lbl, CMN_TRUE));
+
+  ASSERT_EQ(CMN_SUCCESS, cmn_textbox_set_editable(tb, CMN_TRUE));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_textbox_set_autoselect(tb, (cmn_bool_t)2));
+  ASSERT_EQ(CMN_SUCCESS, cmn_textbox_set_autoselect(tb, CMN_FALSE));
+  ASSERT_EQ(CMN_SUCCESS, cmn_textbox_set_autoselect(tb, CMN_TRUE));
+  ASSERT_EQ(CMN_SUCCESS, cmn_textbox_select_range(tb, 0, -1));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_textbox_select_range(tb, 3, 1));
+
+  ASSERT_EQ(CMN_SUCCESS, cmn_textview_set_wrap(txv, CMN_TRUE));
+  ASSERT_EQ(CMN_SUCCESS, cmn_widget_set_visible(btn, CMN_TRUE));
+
+  /* L4186 & L4452-4453: negative rect height & individual negative padding */
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_view_draw_rect(view, bad_h_rect, 0xFF0000FFu));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_widget_set_padding(btn, pad_bad_right));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_widget_set_padding(btn, pad_bad_bottom));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_widget_set_padding(btn, pad_bad_left));
+
+  ASSERT_EQ(CMN_SUCCESS, cmn_button_destroy(&btn));
+  ASSERT_EQ(CMN_SUCCESS, cmn_view_destroy(&view));
+  ASSERT_EQ(CMN_SUCCESS, cmn_textview_destroy(&txv));
+  ASSERT_EQ(CMN_SUCCESS, cmn_textbox_destroy(&tb));
+  ASSERT_EQ(CMN_SUCCESS, cmn_label_destroy(&lbl));
+  ASSERT_EQ(CMN_SUCCESS, cmn_menu_destroy(&menu));
+  ASSERT_EQ(CMN_SUCCESS, cmn_splitview_destroy(&sv));
+  ASSERT_EQ(CMN_SUCCESS, cmn_listbox_destroy(&lb));
+  ASSERT_EQ(CMN_SUCCESS, cmn_progress_destroy(&pr));
+  ASSERT_EQ(CMN_SUCCESS, cmn_slider_destroy(&sl));
+  ASSERT_EQ(CMN_SUCCESS, cmn_checkbox_destroy(&cb));
+  ASSERT_EQ(CMN_SUCCESS, cmn_filepicker_destroy(&fp));
+  ASSERT_EQ(CMN_SUCCESS, cmn_app_destroy(&app));
+  PASS();
+}
+
+/**
  * @brief Test suite for application and widget operations.
  */
 SUITE(app_suite) {
@@ -1629,4 +1779,5 @@ SUITE(app_suite) {
   RUN_TEST(test_extended_selection_widgets);
   RUN_TEST(test_extended_rich_and_container_widgets);
   RUN_TEST(test_extended_widget_properties);
+  RUN_TEST(test_widget_full_branch_coverage);
 }

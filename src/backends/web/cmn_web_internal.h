@@ -1,15 +1,15 @@
 #ifndef CMN_WEB_INTERNAL_H
 #define CMN_WEB_INTERNAL_H
 
-#ifdef __cplusplus
-extern "C" {
-#endif /* __cplusplus */
-
 /* clang-format off */
 #include "cmn_internal.h"
 #include "cmn/app.h"
 #include "cmn/widget.h"
 /* clang-format on */
+
+#ifdef __cplusplus
+extern "C" {
+#endif /* __cplusplus */
 
 /**
  * @file cmn_web_internal.h

@@ -1,12 +1,14 @@
-function(cmn_package_macos_app TARGET_NAME ICON_PNG_PATH)
-    if(APPLE AND NOT IOS)
-        set_target_properties(${TARGET_NAME} PROPERTIES
-            MACOSX_BUNDLE TRUE
-            MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_BINARY_DIR}/Info.plist"
-        )
+include_guard(GLOBAL)
 
-        # Generate basic Info.plist
-        file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/Info.plist.in"
+option(CMN_PACKAGE_DMG "Generate macOS .dmg disk images during post-build packaging" OFF)
+
+function(cmn_package_macos_app TARGET_NAME ICON_PNG_PATH)
+    if(NOT (APPLE AND NOT IOS) OR CMAKE_C_COMPILER_ID STREQUAL "GNU")
+        return()
+    endif()
+
+    set(_plist_file "${CMAKE_CURRENT_BINARY_DIR}/${TARGET_NAME}_Info.plist")
+    file(WRITE "${_plist_file}"
 "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
 <plist version=\"1.0\">
@@ -21,39 +23,70 @@ function(cmn_package_macos_app TARGET_NAME ICON_PNG_PATH)
     <string>AppIcon.icns</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
 </dict>
 </plist>
 ")
-        configure_file("${CMAKE_CURRENT_BINARY_DIR}/Info.plist.in" "${CMAKE_CURRENT_BINARY_DIR}/Info.plist" @ONLY)
+    set_target_properties("${TARGET_NAME}" PROPERTIES
+        MACOSX_BUNDLE TRUE
+        MACOSX_BUNDLE_INFO_PLIST "${_plist_file}"
+    )
 
-        if(ICON_PNG_PATH)
-            add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
-                COMMAND mkdir -p ${CMAKE_CURRENT_BINARY_DIR}/AppIcon.iconset
-                COMMAND sips -z 16 16   ${ICON_PNG_PATH} --out ${CMAKE_CURRENT_BINARY_DIR}/AppIcon.iconset/icon_16x16.png
-                COMMAND sips -z 32 32   ${ICON_PNG_PATH} --out ${CMAKE_CURRENT_BINARY_DIR}/AppIcon.iconset/icon_16x16@2x.png
-                COMMAND sips -z 32 32   ${ICON_PNG_PATH} --out ${CMAKE_CURRENT_BINARY_DIR}/AppIcon.iconset/icon_32x32.png
-                COMMAND sips -z 64 64   ${ICON_PNG_PATH} --out ${CMAKE_CURRENT_BINARY_DIR}/AppIcon.iconset/icon_32x32@2x.png
-                COMMAND sips -z 128 128 ${ICON_PNG_PATH} --out ${CMAKE_CURRENT_BINARY_DIR}/AppIcon.iconset/icon_128x128.png
-                COMMAND sips -z 256 256 ${ICON_PNG_PATH} --out ${CMAKE_CURRENT_BINARY_DIR}/AppIcon.iconset/icon_128x128@2x.png
-                COMMAND sips -z 256 256 ${ICON_PNG_PATH} --out ${CMAKE_CURRENT_BINARY_DIR}/AppIcon.iconset/icon_256x256.png
-                COMMAND sips -z 512 512 ${ICON_PNG_PATH} --out ${CMAKE_CURRENT_BINARY_DIR}/AppIcon.iconset/icon_256x256@2x.png
-                COMMAND sips -z 512 512 ${ICON_PNG_PATH} --out ${CMAKE_CURRENT_BINARY_DIR}/AppIcon.iconset/icon_512x512.png
-                COMMAND sips -z 1024 1024 ${ICON_PNG_PATH} --out ${CMAKE_CURRENT_BINARY_DIR}/AppIcon.iconset/icon_512x512@2x.png
-                COMMAND iconutil -c icns ${CMAKE_CURRENT_BINARY_DIR}/AppIcon.iconset -o ${CMAKE_CURRENT_BINARY_DIR}/AppIcon.icns
-                COMMAND cp ${CMAKE_CURRENT_BINARY_DIR}/AppIcon.icns $<TARGET_FILE_DIR:${TARGET_NAME}>/../../Resources/
+    if(ICON_PNG_PATH)
+        set(_iconset "${CMAKE_CURRENT_BINARY_DIR}/${TARGET_NAME}_AppIcon.iconset")
+        set(_icns "${CMAKE_CURRENT_BINARY_DIR}/${TARGET_NAME}_AppIcon.icns")
+        add_custom_command(TARGET "${TARGET_NAME}" POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${_iconset}"
+            COMMAND sips -z 16 16     "${ICON_PNG_PATH}" --out "${_iconset}/icon_16x16.png"
+            COMMAND sips -z 32 32     "${ICON_PNG_PATH}" --out "${_iconset}/icon_16x16@2x.png"
+            COMMAND sips -z 32 32     "${ICON_PNG_PATH}" --out "${_iconset}/icon_32x32.png"
+            COMMAND sips -z 64 64     "${ICON_PNG_PATH}" --out "${_iconset}/icon_32x32@2x.png"
+            COMMAND sips -z 128 128   "${ICON_PNG_PATH}" --out "${_iconset}/icon_128x128.png"
+            COMMAND sips -z 256 256   "${ICON_PNG_PATH}" --out "${_iconset}/icon_128x128@2x.png"
+            COMMAND sips -z 256 256   "${ICON_PNG_PATH}" --out "${_iconset}/icon_256x256.png"
+            COMMAND sips -z 512 512   "${ICON_PNG_PATH}" --out "${_iconset}/icon_256x256@2x.png"
+            COMMAND sips -z 512 512   "${ICON_PNG_PATH}" --out "${_iconset}/icon_512x512.png"
+            COMMAND sips -z 1024 1024 "${ICON_PNG_PATH}" --out "${_iconset}/icon_512x512@2x.png"
+            COMMAND iconutil -c icns "${_iconset}" -o "${_icns}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_BUNDLE_CONTENT_DIR:${TARGET_NAME}>/Resources"
+            COMMAND "${CMAKE_COMMAND}" -E copy "${_icns}" "$<TARGET_BUNDLE_CONTENT_DIR:${TARGET_NAME}>/Resources/AppIcon.icns"
+            VERBATIM
+        )
+    endif()
+
+    find_program(_cmn_codesign_prog codesign)
+    if(_cmn_codesign_prog)
+        add_custom_command(TARGET "${TARGET_NAME}" POST_BUILD
+            COMMAND "${_cmn_codesign_prog}" --force --deep -s "-" "$<TARGET_BUNDLE_DIR:${TARGET_NAME}>"
+            VERBATIM
+        )
+    endif()
+
+    if(CMN_PACKAGE_DMG)
+        find_program(_cmn_hdiutil_prog hdiutil)
+        if(_cmn_hdiutil_prog)
+            set(_dmg_root "${CMAKE_CURRENT_BINARY_DIR}/${TARGET_NAME}_dmg_root")
+            add_custom_command(TARGET "${TARGET_NAME}" POST_BUILD
+                COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_dmg_root}"
+                COMMAND "${CMAKE_COMMAND}" -E make_directory "${_dmg_root}"
+                COMMAND "${CMAKE_COMMAND}" -E copy_directory "$<TARGET_BUNDLE_DIR:${TARGET_NAME}>" "${_dmg_root}/${TARGET_NAME}.app"
+                COMMAND "${_cmn_hdiutil_prog}" create -volname "${TARGET_NAME}" -srcfolder "${_dmg_root}" -ov -format UDZO "${CMAKE_CURRENT_BINARY_DIR}/${TARGET_NAME}.dmg"
+                VERBATIM
             )
         endif()
-
-        add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
-            COMMAND codesign --force --deep -s "-" $<TARGET_FILE_DIR:${TARGET_NAME}>/../..
-            COMMAND hdiutil create -volname ${TARGET_NAME} -srcfolder $<TARGET_FILE_DIR:${TARGET_NAME}>/../../.. -ov -format UDZO ${TARGET_NAME}.dmg
-        )
     endif()
 endfunction()
 
 function(cmn_package_windows_exe TARGET_NAME)
-    if(WIN32)
-        file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/app.manifest"
+    if(NOT WIN32)
+        return()
+    endif()
+
+    if(CMAKE_RC_COMPILER)
+        set(_manifest_file "${CMAKE_CURRENT_BINARY_DIR}/${TARGET_NAME}.manifest")
+        set(_rc_file "${CMAKE_CURRENT_BINARY_DIR}/${TARGET_NAME}.rc")
+        file(WRITE "${_manifest_file}"
 "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>
 <assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\">
   <dependency>
@@ -69,24 +102,22 @@ function(cmn_package_windows_exe TARGET_NAME)
   </application>
 </assembly>
 ")
-        file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/app.rc"
-"1 24 \"app.manifest\"\n"
-        )
-        target_sources(${TARGET_NAME} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/app.rc")
+        file(WRITE "${_rc_file}" "1 24 \"${TARGET_NAME}.manifest\"\n")
+        target_sources("${TARGET_NAME}" PRIVATE "${_rc_file}")
         if(MSVC)
-            set_target_properties(${TARGET_NAME} PROPERTIES LINK_FLAGS "/MANIFEST:NO")
+            target_link_options("${TARGET_NAME}" PRIVATE "/MANIFEST:NO")
         endif()
-
-
-        # CPack configuration
-        include(CPack)
-        set(CPACK_GENERATOR "NSIS")
     endif()
 endfunction()
 
 function(cmn_package_linux_app TARGET_NAME)
-    if(UNIX AND NOT APPLE AND NOT ANDROID AND NOT EMSCRIPTEN AND NOT CYGWIN)
-        file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/${TARGET_NAME}.desktop"
+    if(NOT (UNIX AND NOT APPLE AND NOT ANDROID AND NOT EMSCRIPTEN AND NOT CYGWIN))
+        return()
+    endif()
+
+    set(_desktop_file "${CMAKE_CURRENT_BINARY_DIR}/${TARGET_NAME}.desktop")
+    set(_appdir "${CMAKE_CURRENT_BINARY_DIR}/${TARGET_NAME}.AppDir")
+    file(WRITE "${_desktop_file}"
 "[Desktop Entry]
 Name=${TARGET_NAME}
 Exec=${TARGET_NAME}
@@ -94,25 +125,21 @@ Icon=${TARGET_NAME}
 Type=Application
 Terminal=false
 ")
-        # AppImage creation hook
-        add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
-            COMMAND mkdir -p ${CMAKE_CURRENT_BINARY_DIR}/AppDir/usr/bin
-            COMMAND mkdir -p ${CMAKE_CURRENT_BINARY_DIR}/AppDir/usr/share/applications
-            COMMAND cp $<TARGET_FILE:${TARGET_NAME}> ${CMAKE_CURRENT_BINARY_DIR}/AppDir/usr/bin/
-            COMMAND cp ${CMAKE_CURRENT_BINARY_DIR}/${TARGET_NAME}.desktop ${CMAKE_CURRENT_BINARY_DIR}/AppDir/usr/share/applications/
-            # Assuming linuxdeploy / appimagetool are available
-            # COMMAND linuxdeploy --appdir ${CMAKE_CURRENT_BINARY_DIR}/AppDir --output appimage
-        )
-
-        include(CPack)
-        set(CPACK_GENERATOR "DEB;RPM")
-        set(CPACK_PACKAGE_CONTACT "support@example.com")
-    endif()
+    add_custom_command(TARGET "${TARGET_NAME}" POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_appdir}/usr/bin"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_appdir}/usr/share/applications"
+        COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:${TARGET_NAME}>" "${_appdir}/usr/bin/"
+        COMMAND "${CMAKE_COMMAND}" -E copy "${_desktop_file}" "${_appdir}/usr/share/applications/"
+        VERBATIM
+    )
 endfunction()
 
 function(cmn_package_android_apk TARGET_NAME)
-    if(ANDROID)
-        file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/AndroidManifest.xml"
+    if(NOT ANDROID)
+        return()
+    endif()
+
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/${TARGET_NAME}_AndroidManifest.xml"
 "<?xml version=\"1.0\" encoding=\"utf-8\"?>
 <manifest xmlns:android=\"http://schemas.android.com/apk/res/android\" package=\"com.example.${TARGET_NAME}\">
     <application android:label=\"${TARGET_NAME}\" android:hasCode=\"false\">
@@ -126,20 +153,16 @@ function(cmn_package_android_apk TARGET_NAME)
     </application>
 </manifest>
 ")
-        # Pseudo-steps for aapt2, d8, zipalign, apksigner
-        add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
-            COMMAND echo "Packaging APK for ${TARGET_NAME}..."
-            # COMMAND aapt2 link -o base.apk --manifest AndroidManifest.xml
-            # COMMAND d8 ...
-            # COMMAND zipalign ...
-            # COMMAND apksigner ...
-        )
-    endif()
 endfunction()
 
 function(cmn_package_ios_ipa TARGET_NAME)
-    if(APPLE AND IOS)
-        file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/Info.plist"
+    if(NOT (APPLE AND IOS))
+        return()
+    endif()
+
+    set(_plist_file "${CMAKE_CURRENT_BINARY_DIR}/${TARGET_NAME}_Info.plist")
+    set(_payload_dir "${CMAKE_CURRENT_BINARY_DIR}/${TARGET_NAME}_Payload/Payload")
+    file(WRITE "${_plist_file}"
 "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">
 <plist version=\"1.0\">
@@ -155,22 +178,25 @@ function(cmn_package_ios_ipa TARGET_NAME)
 </dict>
 </plist>
 ")
-        set_target_properties(${TARGET_NAME} PROPERTIES
-            MACOSX_BUNDLE TRUE
-            MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_BINARY_DIR}/Info.plist"
-        )
-        add_custom_command(TARGET ${TARGET_NAME} POST_BUILD
-            COMMAND codesign --force --sign "-" $<TARGET_FILE_DIR:${TARGET_NAME}>/../..
-            COMMAND mkdir -p Payload
-            COMMAND cp -R $<TARGET_FILE_DIR:${TARGET_NAME}>/../.. Payload/
-            COMMAND zip -r ${TARGET_NAME}.ipa Payload
-        )
-    endif()
+    set_target_properties("${TARGET_NAME}" PROPERTIES
+        MACOSX_BUNDLE TRUE
+        MACOSX_BUNDLE_INFO_PLIST "${_plist_file}"
+    )
+    add_custom_command(TARGET "${TARGET_NAME}" POST_BUILD
+        COMMAND codesign --force --sign "-" "$<TARGET_BUNDLE_DIR:${TARGET_NAME}>"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_payload_dir}"
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory "$<TARGET_BUNDLE_DIR:${TARGET_NAME}>" "${_payload_dir}/${TARGET_NAME}.app"
+        COMMAND "${CMAKE_COMMAND}" -E tar "cf" "${CMAKE_CURRENT_BINARY_DIR}/${TARGET_NAME}.ipa" --format=zip "${_payload_dir}"
+        VERBATIM
+    )
 endfunction()
 
 function(cmn_package_web_bundle TARGET_NAME)
-    if(EMSCRIPTEN)
-        file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/index.html"
+    if(NOT EMSCRIPTEN)
+        return()
+    endif()
+
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/${TARGET_NAME}.html"
 "<!DOCTYPE html>
 <html>
 <body>
@@ -184,5 +210,63 @@ function(cmn_package_web_bundle TARGET_NAME)
 </body>
 </html>
 ")
+endfunction()
+
+function(cmn_package_app TARGET_NAME)
+    cmake_parse_arguments(ARG "" "ICON" "" ${ARGN})
+    if(APPLE AND IOS)
+        cmn_package_ios_ipa("${TARGET_NAME}")
+    elseif(APPLE)
+        cmn_package_macos_app("${TARGET_NAME}" "${ARG_ICON}")
+    elseif(WIN32)
+        cmn_package_windows_exe("${TARGET_NAME}")
+    elseif(EMSCRIPTEN)
+        cmn_package_web_bundle("${TARGET_NAME}")
+    elseif(ANDROID)
+        cmn_package_android_apk("${TARGET_NAME}")
+    elseif(UNIX)
+        cmn_package_linux_app("${TARGET_NAME}")
+    endif()
+endfunction()
+
+function(cmn_create_bundle TARGET_NAME)
+    if(APPLE AND NOT IOS)
+        cmn_package_macos_app("${TARGET_NAME}" "")
+    elseif(WIN32)
+        set_target_properties("${TARGET_NAME}" PROPERTIES WIN32_EXECUTABLE TRUE)
+        cmn_package_windows_exe("${TARGET_NAME}")
+    endif()
+endfunction()
+
+function(cmn_configure_install)
+    if(NOT CMN_INSTALL)
+        return()
+    endif()
+
+    if(_CMN_IS_DOS AND NOT DEFINED CMAKE_INSTALL_LIBDIR)
+        set(CMAKE_INSTALL_LIBDIR "lib" CACHE PATH "Object code libraries")
+    endif()
+    include(GNUInstallDirs)
+
+    install(TARGETS cmn
+        LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+    )
+    install(DIRECTORY "${cmn_SOURCE_DIR}/include/cmn"
+        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"
+    )
+
+    if(CMN_IS_TOP_LEVEL AND NOT _CMN_IS_DOS)
+        set(CPACK_PACKAGE_NAME "${PROJECT_NAME}")
+        set(CPACK_PACKAGE_VENDOR "SamuelMarks")
+        set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
+        if(WIN32)
+            set(CPACK_GENERATOR "ZIP")
+        elseif(UNIX AND NOT APPLE AND NOT ANDROID AND NOT EMSCRIPTEN AND NOT CYGWIN)
+            set(CPACK_GENERATOR "TGZ")
+            set(CPACK_PACKAGE_CONTACT "https://github.com/SamuelMarks/c-multiplatform-native")
+        endif()
+        include(CPack)
     endif()
 endfunction()

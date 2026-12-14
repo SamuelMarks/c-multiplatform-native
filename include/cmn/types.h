@@ -1,10 +1,6 @@
 #ifndef CMN_TYPES_H
 #define CMN_TYPES_H
 
-#ifdef __cplusplus
-extern "C" {
-#endif /* __cplusplus */
-
 /* clang-format off */
 #if defined(_MSC_VER) && (_MSC_VER < 1600)
     /* MSVC 2005 does not have stdint.h or stdbool.h */
@@ -43,6 +39,10 @@ extern "C" {
 
 #include <stddef.h>
 /* clang-format on */
+
+#ifdef __cplusplus
+extern "C" {
+#endif /* __cplusplus */
 
 /**
  * @file types.h

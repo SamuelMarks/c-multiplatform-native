@@ -1,17 +1,16 @@
 /* clang-format off */
 #include "greatest.h"
-#include "cmn/signals.h"
-#include "cmn/memory.h"
+#include "cmn/app.h"
 #include "cmn/error.h"
+#include "cmn/memory.h"
+#include "cmn/signals.h"
 /* clang-format on */
 
 /**
  * @file test_signals.c
- * @brief Unit tests for reactive signals, computed values, and effects.
+ * @brief Unit tests for reactive signals, computed values, effects, batching,
+ * typed signals, and state registry.
  */
-
-/** @brief External test helper `cmn_mock_alloc_set`. */
-extern cmn_error_e cmn_mock_alloc_set(int fail, int count);
 
 TEST test_signal_int_create_null(void) {
   ASSERT_EQ(CMN_ERR_INVAL, cmn_signal_int_create(0, NULL));
@@ -98,13 +97,15 @@ TEST test_signal_destroy_null(void) {
 static cmn_error_e compute_double(void *userdata, int *out_val) {
   cmn_signal_t *sig = (cmn_signal_t *)userdata;
   int val = 0;
-  cmn_error_e rc1 = cmn_signal_int_get(sig, &val);
-  cmn_error_e rc2 = cmn_signal_int_get(sig, &val);
-  if (rc1 != CMN_SUCCESS && rc2 != CMN_SUCCESS) {
-    *out_val = val * 2;
-  } else {
-    *out_val = val * 2;
+  cmn_error_e rc = cmn_signal_int_get(sig, &val);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
+  rc = cmn_signal_int_get(sig, &val);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  *out_val = val * 2;
   return CMN_SUCCESS;
 }
 
@@ -201,9 +202,11 @@ static int g_effect_count = 0;
 static cmn_error_e my_effect(void *userdata) {
   cmn_signal_t *sig = (cmn_signal_t *)userdata;
   int val = 0;
-  if (cmn_signal_int_get(sig, &val) == CMN_SUCCESS) {
-    g_effect_count += val;
+  cmn_error_e rc = cmn_signal_int_get(sig, &val);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
+  g_effect_count += val;
   return CMN_SUCCESS;
 }
 
@@ -316,22 +319,28 @@ static cmn_computed_t *g_cycle_comp_b = NULL;
 
 static cmn_error_e compute_cycle_a(void *userdata, int *out_val) {
   int val = 0;
-  cmn_error_e rc = CMN_SUCCESS;
+  cmn_error_e rc;
   if (g_cycle_comp_b && userdata == NULL) {
     rc = cmn_computed_int_get(g_cycle_comp_b, &val);
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
   }
   *out_val = val + 1;
-  return rc;
+  return CMN_SUCCESS;
 }
 
 static cmn_error_e compute_cycle_b(void *userdata, int *out_val) {
   int val = 0;
-  cmn_error_e rc = CMN_SUCCESS;
+  cmn_error_e rc;
   if (g_cycle_comp_a && userdata == NULL) {
     rc = cmn_computed_int_get(g_cycle_comp_a, &val);
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
   }
   *out_val = val + 1;
-  return rc;
+  return CMN_SUCCESS;
 }
 
 TEST test_cycle_detection(void) {
@@ -368,23 +377,32 @@ static cmn_error_e compute_cyc_a(void *userdata, int *out_val) {
   int v = 0;
   cmn_signal_t *sig = (cmn_signal_t *)userdata;
   cmn_error_e rc = cmn_signal_int_get(sig, &v);
-  if (g_cyc_use_b && g_cycle_comp_b && rc == CMN_SUCCESS) {
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (g_cyc_use_b && g_cycle_comp_b) {
     int vb = 0;
     rc = cmn_computed_int_get(g_cycle_comp_b, &vb);
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
     v += vb;
   }
   *out_val = v;
-  return rc;
+  return CMN_SUCCESS;
 }
 
 static cmn_error_e compute_cyc_b(void *userdata, int *out_val) {
   int v = 0;
-  cmn_error_e rc = CMN_SUCCESS;
+  cmn_error_e rc;
   if (g_cycle_comp_a && userdata == NULL) {
     rc = cmn_computed_int_get(g_cycle_comp_a, &v);
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
   }
   *out_val = v;
-  return rc;
+  return CMN_SUCCESS;
 }
 
 TEST test_propagate_update_cycle(void) {
@@ -610,19 +628,27 @@ static cmn_error_e stateful_effect_fn(void *userdata) {
   struct stateful_effect *ctx = (struct stateful_effect *)userdata;
   int val;
   cmn_error_e rc = cmn_signal_int_get(ctx->sig, &val);
-  if (ctx->should_fail)
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (ctx->should_fail) {
     return CMN_ERR_IO;
-  return rc;
+  }
+  return CMN_SUCCESS;
 }
 
 static cmn_error_e stateful_compute_fn(void *userdata, int *out_val) {
   struct stateful_effect *ctx = (struct stateful_effect *)userdata;
   int val = 0;
   cmn_error_e rc = cmn_signal_int_get(ctx->sig, &val);
-  if (ctx->should_fail)
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (ctx->should_fail) {
     return CMN_ERR_IO;
+  }
   *out_val = val;
-  return rc;
+  return CMN_SUCCESS;
 }
 
 TEST test_propagate_eval_errors(void) {
@@ -653,71 +679,74 @@ TEST test_propagate_eval_errors(void) {
   PASS();
 }
 
-typedef enum {
-  NODE_TYPE_SIGNAL,
-  NODE_TYPE_COMPUTED,
-  NODE_TYPE_EFFECT
-} node_type_e;
-
-typedef struct cmn_node_s cmn_node_t;
-
-struct cmn_node_s {
-  node_type_e type;
-  cmn_node_t **dependents;
-  size_t num_dependents;
-  size_t cap_dependents;
-  int mark;
-};
-
 TEST test_dfs_branches(void) {
-  cmn_signal_t *sig1 = NULL;
-  cmn_signal_t *sig2 = NULL;
-  cmn_node_t *n1, *n2;
+  cmn_signal_t *sig = NULL;
+  cmn_computed_t *comp_a = NULL;
+  cmn_computed_t *comp_b = NULL;
   cmn_error_e rc;
 
-  ASSERT_EQ(CMN_SUCCESS, cmn_signal_int_create(1, &sig1));
-  ASSERT_EQ(CMN_SUCCESS, cmn_signal_int_create(2, &sig2));
+  g_cyc_use_b = 0;
+  g_cycle_comp_a = NULL;
+  g_cycle_comp_b = NULL;
 
-  n1 = (cmn_node_t *)sig1;
-  n2 = (cmn_node_t *)sig2;
+  ASSERT_EQ(CMN_SUCCESS, cmn_signal_int_create(1, &sig));
+  ASSERT_EQ(CMN_SUCCESS, cmn_computed_int_create(compute_cyc_a, sig, &comp_a));
+  g_cycle_comp_a = comp_a;
+  ASSERT_EQ(CMN_SUCCESS, cmn_computed_int_create(compute_cyc_b, NULL, &comp_b));
+  g_cycle_comp_b = comp_b;
 
-  if (n1->num_dependents == n1->cap_dependents) {
-    n1->cap_dependents = 4;
-    ASSERT_EQ(CMN_SUCCESS,
-              cmn_malloc(sizeof(cmn_node_t *) * 4, (void **)&n1->dependents));
+  g_cyc_use_b = 1;
+  rc = cmn_signal_int_set(sig, 3);
+  if (rc == CMN_SUCCESS) {
+    rc = cmn_signal_int_set(sig, 5);
   }
-  n1->dependents[n1->num_dependents++] = n2;
+  ASSERT_EQ(CMN_ERR_CYCLE, rc);
 
-  if (n2->num_dependents == n2->cap_dependents) {
-    n2->cap_dependents = 4;
+  /* Also exercise direct self-referential cfc_computed_int32_get cycle error */
+  {
+    cmn_signal_t *sig_self = NULL;
+    cmn_computed_t *comp_self = NULL;
+    g_cyc_use_b = 0;
+    g_cycle_comp_b = NULL;
+    ASSERT_EQ(CMN_SUCCESS, cmn_signal_int_create(1, &sig_self));
     ASSERT_EQ(CMN_SUCCESS,
-              cmn_malloc(sizeof(cmn_node_t *) * 4, (void **)&n2->dependents));
+              cmn_computed_int_create(compute_cyc_a, sig_self, &comp_self));
+    g_cycle_comp_b = comp_self;
+    g_cyc_use_b = 1;
+    ASSERT_EQ(CMN_ERR_CYCLE, cmn_signal_int_set(sig_self, 2));
+    g_cyc_use_b = 0;
+    g_cycle_comp_b = NULL;
+    ASSERT_EQ(CMN_SUCCESS, cmn_computed_destroy(&comp_self));
+    ASSERT_EQ(CMN_SUCCESS, cmn_signal_destroy(&sig_self));
   }
-  n2->dependents[n2->num_dependents++] = n1;
 
-  rc = cmn_signal_int_set(sig1, 3);
-  ASSERT_EQ(CMN_ERR_INVAL, rc);
-
-  n1->num_dependents--;
-  n2->num_dependents--;
-
-  ASSERT_EQ(CMN_SUCCESS, cmn_signal_destroy(&sig2));
-  ASSERT_EQ(CMN_SUCCESS, cmn_signal_destroy(&sig1));
+  g_cyc_use_b = 0;
+  ASSERT_EQ(CMN_SUCCESS, cmn_computed_destroy(&comp_b));
+  ASSERT_EQ(CMN_SUCCESS, cmn_computed_destroy(&comp_a));
+  ASSERT_EQ(CMN_SUCCESS, cmn_signal_destroy(&sig));
+  g_cycle_comp_a = NULL;
+  g_cycle_comp_b = NULL;
   PASS();
 }
 
 static cmn_error_e compute_dag(void *userdata, int *out_val) {
   cmn_computed_t **comps = (cmn_computed_t **)userdata;
   int v1 = 0, v2 = 0;
-  cmn_error_e rc = CMN_SUCCESS;
+  cmn_error_e rc;
   if (comps[0]) {
     rc = cmn_computed_int_get(comps[0], &v1);
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
   }
-  if (comps[1] && rc == CMN_SUCCESS) {
+  if (comps[1]) {
     rc = cmn_computed_int_get(comps[1], &v2);
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
   }
   *out_val = v1 + v2;
-  return rc;
+  return CMN_SUCCESS;
 }
 
 TEST test_dfs_visited(void) {
@@ -812,10 +841,158 @@ TEST test_effect_create_register_oom_all(void) {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Mock failure coverage */
+/* Mock failure coverage & CFC typed signals / batching / state registry */
 
-extern cmn_error_e cmn_mock_signals_init_fail_set(int fail);
-extern cmn_error_e cmn_mock_signals_unregister_fail_set(int fail);
+TEST test_cfc_typed_signals_batching_and_registry(void) {
+  cmn_signal_t *str_sig = NULL;
+  cmn_signal_t *f64_sig = NULL;
+  cmn_signal_t *bool_sig = NULL;
+  cmn_signal_t *int_sig = NULL;
+  cmn_signal_t *dummy = NULL;
+  cmn_computed_t *dummy_comp = NULL;
+  cfc_signal_t *raw_cfc = NULL;
+  cmn_effect_t *eff = NULL;
+  cmn_app_t *app = NULL;
+  const char *sval = NULL;
+  double dval = 0.0;
+  cmn_bool_t bval = CMN_FALSE;
+  int ival = 0;
+
+  /* Uninitialized dummy handles for NULL inner-pointer guard coverage */
+  ASSERT_EQ(CMN_SUCCESS, cmn_calloc(1, 32, (void **)&dummy));
+  ASSERT_EQ(CMN_SUCCESS, cmn_calloc(1, 32, (void **)&dummy_comp));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_signal_int_get(dummy, &ival));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_signal_int_set(dummy, 1));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_signal_string_get(dummy, &sval));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_signal_string_set(dummy, "x"));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_signal_float64_get(dummy, &dval));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_signal_float64_set(dummy, 1.0));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_signal_bool_get(dummy, &bval));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_signal_bool_set(dummy, CMN_TRUE));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_signal_get_cfc(dummy, &raw_cfc));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_computed_int_get(dummy_comp, &ival));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_state_registry_register("k", dummy));
+  ASSERT_EQ(CMN_SUCCESS, cmn_free((void **)&dummy_comp));
+  ASSERT_EQ(CMN_SUCCESS, cmn_free((void **)&dummy));
+
+  /* String signal */
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_signal_string_create("hi", NULL));
+  ASSERT_EQ(CMN_SUCCESS, cmn_mock_signals_init_fail_set(1));
+  ASSERT_EQ(CMN_ERR_IO, cmn_signal_string_create("hi", &str_sig));
+  ASSERT_EQ(CMN_SUCCESS, cmn_mock_signals_init_fail_set(0));
+  ASSERT_EQ(CMN_SUCCESS, cmn_mock_alloc_set(1, 0));
+  ASSERT_EQ(CMN_ERR_NOMEM, cmn_signal_string_create("hi", &str_sig));
+  ASSERT_EQ(CMN_SUCCESS, cmn_mock_alloc_set(1, 1));
+  ASSERT_EQ(CMN_ERR_NOMEM, cmn_signal_string_create("hi", &str_sig));
+  ASSERT_EQ(CMN_SUCCESS, cmn_mock_alloc_set(0, 0));
+
+  ASSERT_EQ(CMN_SUCCESS, cmn_signal_string_create("hello", &str_sig));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_signal_string_get(NULL, &sval));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_signal_string_get(str_sig, NULL));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_signal_string_set(NULL, "world"));
+  ASSERT_EQ(CMN_SUCCESS, cmn_signal_string_get(str_sig, &sval));
+  ASSERT_STR_EQ("hello", sval);
+  ASSERT_EQ(CMN_SUCCESS, cmn_signal_string_set(str_sig, "world"));
+  ASSERT_EQ(CMN_SUCCESS, cmn_signal_string_get(str_sig, &sval));
+  ASSERT_STR_EQ("world", sval);
+
+  /* Type-mismatch error paths */
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_signal_int_get(str_sig, &ival));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_signal_bool_get(str_sig, &bval));
+
+  /* Float64 signal */
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_signal_float64_create(1.5, NULL));
+  ASSERT_EQ(CMN_SUCCESS, cmn_signal_float64_create(1.5, &f64_sig));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_signal_float64_get(NULL, &dval));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_signal_float64_get(f64_sig, NULL));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_signal_float64_set(NULL, 2.5));
+  ASSERT_EQ(CMN_SUCCESS, cmn_signal_float64_get(f64_sig, &dval));
+  ASSERT_EQ(1.5, dval);
+  ASSERT_EQ(CMN_SUCCESS, cmn_signal_float64_set(f64_sig, 3.25));
+  ASSERT_EQ(CMN_SUCCESS, cmn_signal_float64_get(f64_sig, &dval));
+  ASSERT_EQ(3.25, dval);
+
+  /* Bool signal */
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_signal_bool_create(CMN_TRUE, NULL));
+  ASSERT_EQ(CMN_SUCCESS, cmn_signal_bool_create(CMN_TRUE, &bool_sig));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_signal_bool_get(NULL, &bval));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_signal_bool_get(bool_sig, NULL));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_signal_bool_set(NULL, CMN_FALSE));
+  ASSERT_EQ(CMN_SUCCESS, cmn_signal_bool_get(bool_sig, &bval));
+  ASSERT_EQ(CMN_TRUE, bval);
+  ASSERT_EQ(CMN_SUCCESS, cmn_signal_bool_set(bool_sig, CMN_FALSE));
+  ASSERT_EQ(CMN_SUCCESS, cmn_signal_bool_get(bool_sig, &bval));
+  ASSERT_EQ(CMN_FALSE, bval);
+  ASSERT_EQ(CMN_SUCCESS, cmn_signal_bool_set(bool_sig, CMN_TRUE));
+
+  /* Underlying cfc_signal_t accessor */
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_signal_get_cfc(NULL, &raw_cfc));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_signal_get_cfc(bool_sig, NULL));
+  ASSERT_EQ(CMN_SUCCESS, cmn_signal_get_cfc(bool_sig, &raw_cfc));
+  ASSERT(raw_cfc != NULL);
+
+  /* Batching + UI-dispatched effect */
+  ASSERT_EQ(CMN_ERR_EMPTY_STACK, cmn_signal_batch_end());
+  ASSERT_EQ(CMN_SUCCESS, cmn_signal_int_create(1, &int_sig));
+  ASSERT_EQ(CMN_ERR_INVAL,
+            cmn_effect_create_with_app(NULL, my_effect, int_sig, &eff));
+  ASSERT_EQ(CMN_SUCCESS, cmn_app_create(&app));
+  g_effect_count = 0;
+  ASSERT_EQ(CMN_SUCCESS,
+            cmn_effect_create_with_app(app, my_effect, int_sig, &eff));
+  ASSERT_EQ(1, g_effect_count);
+
+  ASSERT_EQ(CMN_SUCCESS, cmn_signal_batch_begin());
+  ASSERT_EQ(CMN_SUCCESS, cmn_signal_int_set(int_sig, 2));
+  ASSERT_EQ(CMN_SUCCESS, cmn_signal_int_set(int_sig, 10));
+  /* Inside batch, effect has not re-run yet! */
+  ASSERT_EQ(1, g_effect_count);
+  ASSERT_EQ(CMN_SUCCESS, cmn_signal_batch_end());
+  /* Coalesced to single flush with final value 10! */
+  ASSERT_EQ(11, g_effect_count);
+  ASSERT_EQ(CMN_SUCCESS, cmn_effect_destroy(&eff));
+  ASSERT_EQ(CMN_SUCCESS, cmn_app_destroy(&app));
+
+  /* Keyed State Registry */
+  ASSERT_EQ(CMN_SUCCESS, cmn_state_registry_reset());
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_state_registry_register(NULL, int_sig));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_state_registry_register("counter", NULL));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_state_registry_unregister(NULL));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_state_registry_get_int(NULL, &ival));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_state_registry_get_int("counter", NULL));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_state_registry_set_int(NULL, 5));
+
+  /* OOM on global state registry initialization */
+  ASSERT_EQ(CMN_SUCCESS, cmn_mock_alloc_set(1, 0));
+  ASSERT_EQ(CMN_ERR_NOMEM, cmn_state_registry_register("counter", int_sig));
+  ASSERT_EQ(CMN_ERR_NOMEM, cmn_state_registry_unregister("counter"));
+  ASSERT_EQ(CMN_ERR_NOMEM, cmn_state_registry_get_int("counter", &ival));
+  ASSERT_EQ(CMN_ERR_NOMEM, cmn_state_registry_set_int("counter", 5));
+  ASSERT_EQ(CMN_SUCCESS, cmn_mock_alloc_set(0, 0));
+
+  ASSERT_EQ(CMN_SUCCESS, cmn_state_registry_register("counter", int_sig));
+  ASSERT_EQ(CMN_ERR_CONFLICT, cmn_state_registry_register("counter", int_sig));
+  ASSERT_EQ(CMN_SUCCESS, cmn_state_registry_register("greeting", str_sig));
+  ASSERT_EQ(CMN_SUCCESS, cmn_state_registry_get_int("counter", &ival));
+  ASSERT_EQ(10, ival);
+  ASSERT_EQ(CMN_SUCCESS, cmn_state_registry_set_int("counter", 77));
+  ASSERT_EQ(CMN_SUCCESS, cmn_state_registry_get_int("counter", &ival));
+  ASSERT_EQ(77, ival);
+  ASSERT_EQ(CMN_ERR_NOT_FOUND, cmn_state_registry_get_int("missing", &ival));
+  ASSERT_EQ(CMN_ERR_NOT_FOUND, cmn_state_registry_set_int("missing", 1));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_state_registry_get_int("greeting", &ival));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_state_registry_set_int("greeting", 1));
+  ASSERT_EQ(CMN_SUCCESS, cmn_state_registry_unregister("greeting"));
+  ASSERT_EQ(CMN_SUCCESS, cmn_state_registry_unregister("counter"));
+  ASSERT_EQ(CMN_ERR_NOT_FOUND, cmn_state_registry_unregister("counter"));
+  ASSERT_EQ(CMN_SUCCESS, cmn_state_registry_reset());
+
+  ASSERT_EQ(CMN_SUCCESS, cmn_signal_destroy(&int_sig));
+  ASSERT_EQ(CMN_SUCCESS, cmn_signal_destroy(&bool_sig));
+  ASSERT_EQ(CMN_SUCCESS, cmn_signal_destroy(&f64_sig));
+  ASSERT_EQ(CMN_SUCCESS, cmn_signal_destroy(&str_sig));
+  PASS();
+}
 
 TEST test_mock_failures(void) {
   cmn_signal_t *sig = NULL;
@@ -915,4 +1092,5 @@ SUITE(signals_suite) {
   RUN_TEST(test_dfs_branches);
   RUN_TEST(test_dfs_visited);
   RUN_TEST(test_mock_failures);
+  RUN_TEST(test_cfc_typed_signals_batching_and_registry);
 }

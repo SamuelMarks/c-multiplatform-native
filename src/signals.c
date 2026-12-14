@@ -1,85 +1,47 @@
 /* clang-format off */
-#include "cmn/signals.h"
-#include "cmn/memory.h"
-#include <c_abstract_http/thread_pool.h>
 #include <stddef.h>
+#include "cmn/memory.h"
+#include "cmn/signals.h"
 /* clang-format on */
 
 /**
  * @file signals.c
- * @brief Implementation of reactive signals with dynamic dependency tracking,
- * cycle detection, and topological sorting.
+ * @brief Thin type-safe reactive signals, computed values, effects, batching,
+ * and state registry wrappers delegating directly to `cfc/signals.h` and
+ * `cfc/state_registry.h`.
  */
 
 /**
- * @brief Defines the type of a node in the signal dependency graph.
- */
-typedef enum {
-  NODE_TYPE_SIGNAL,   /**< Writable signal node type. */
-  NODE_TYPE_COMPUTED, /**< Computed (derived) node type. */
-  NODE_TYPE_EFFECT    /**< Side-effect node type. */
-} node_type_e;
-
-/** @brief Forward declaration of a reactive graph node. */
-typedef struct cmn_node_s cmn_node_t;
-
-/**
- * @brief Base node structure used for graph traversal and dependency tracking.
- */
-struct cmn_node_s {
-  node_type_e type;        /**< The specific type of the node. */
-  cmn_node_t **dependents; /**< Array of dependent nodes. */
-  size_t num_dependents;   /**< Current number of dependents. */
-  size_t cap_dependents;   /**< Capacity of the dependents array. */
-  int mark; /**< DFS visit mark (0: unvisited, 1: visiting, 2: visited). */
-};
-
-/**
- * @brief Represents a writable signal state.
+ * @brief Thin wrapper holding a `cfc_signal_t *` handle.
  */
 struct cmn_signal_s {
-  cmn_node_t base; /**< Base graph node properties. */
-  int value;       /**< Current stored value. */
+  cfc_signal_t *cfc_sig; /**< Underlying c-frontend-core signal handle. */
 };
 
 /**
- * @brief Represents a computed signal.
+ * @brief Thin wrapper adapting `cmn_compute_int_fn` to `cfc_computed_t *`.
  */
 struct cmn_computed_s {
-  cmn_node_t base;               /**< Base graph node properties. */
-  cmn_compute_int_fn compute_fn; /**< Function to compute the value. */
-  void *userdata;   /**< Optional userdata for the compute function. */
-  int cached_value; /**< Most recently computed and cached value. */
+  cfc_computed_t *cfc_comp;      /**< Underlying cfc computed handle. */
+  cmn_compute_int_fn compute_fn; /**< Registered cmn derivation callback. */
+  void *userdata;                /**< User context forwarded to compute_fn. */
 };
 
 /**
- * @brief Represents an effect.
+ * @brief Thin wrapper adapting `cmn_effect_fn` to `cfc_effect_t *`.
  */
 struct cmn_effect_s {
-  cmn_node_t base;         /**< Base graph node properties. */
-  cmn_effect_fn effect_fn; /**< The callback function to run as an effect. */
-  void *userdata;          /**< Optional userdata for the effect function. */
+  cfc_effect_t *cfc_eff;   /**< Underlying cfc effect handle. */
+  cmn_effect_fn effect_fn; /**< Registered cmn effect callback. */
+  void *userdata;          /**< User context forwarded to effect_fn. */
 };
 
-/** @brief Global mutex protecting the reactive signal graph. */
-static struct AbstractHttpMutex *g_signal_mutex = NULL;
-/** @brief Non-zero once `g_signal_mutex` has been initialized. */
-static int g_signals_initialized = 0;
-
-/** @brief Currently evaluating computed or effect node tracking dependencies.
- */
-static cmn_node_t *g_current_tracker = NULL;
-
-/** @brief Dynamically allocated array of all registered graph nodes. */
-static cmn_node_t **g_all_nodes = NULL;
-/** @brief Number of active nodes in `g_all_nodes`. */
-static size_t g_num_nodes = 0;
-/** @brief Allocated capacity of `g_all_nodes`. */
-static size_t g_cap_nodes = 0;
-
 #ifdef CMN_TESTING
-/** @brief Mock flag to simulate mutex initialization failure in signals. */
+/** @brief Non-zero when signal subsystem init/lock fault injection is armed. */
 static int g_cmn_mock_signals_init_fail = 0;
+
+/** @brief Non-zero when signal node unregistration fault injection is armed. */
+static int g_cmn_mock_signals_unregister_fail = 0;
 
 /**
  * @brief Sets mock failure state for signal subsystem initialization.
@@ -87,12 +49,11 @@ static int g_cmn_mock_signals_init_fail = 0;
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_mock_signals_init_fail_set(int fail) {
-  g_cmn_mock_signals_init_fail = fail;
-  return CMN_SUCCESS;
+  cfc_mock_mutex_op_e op =
+      (fail != 0) ? CFC_MOCK_MUTEX_OP_INIT : CFC_MOCK_MUTEX_OP_NONE;
+  g_cmn_mock_signals_init_fail = (fail != 0) ? 1 : 0;
+  return cmn_error_map_cfc(cfc_mock_mutex_fail_set(op, 0));
 }
-
-/** @brief Mock flag to simulate unregister failure in signals. */
-static int g_cmn_mock_signals_unregister_fail = 0;
 
 /**
  * @brief Sets mock failure state for unregistering a node in signals.
@@ -100,363 +61,60 @@ static int g_cmn_mock_signals_unregister_fail = 0;
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_mock_signals_unregister_fail_set(int fail) {
-  g_cmn_mock_signals_unregister_fail = fail;
+  g_cmn_mock_signals_unregister_fail = (fail != 0) ? 1 : 0;
   return CMN_SUCCESS;
 }
 #endif
 
 /**
- * @brief Combines two error codes, preserving the first failure encountered.
- * @param first Initial error code.
- * @param second Subsequent error code.
- * @return First non-success code, or CMN_SUCCESS.
+ * @brief Allocates a `cmn_signal_t` wrapper around a newly created
+ * `cfc_signal_t *`.
+ * @param initial_val Initial payload value.
+ * @param type Payload type discriminator.
+ * @param out_sig Non-NULL output pointer receiving the allocated signal handle.
+ * @return CMN_SUCCESS on success, or error code.
  */
-static cmn_error_e signals_accum_err(cmn_error_e first, cmn_error_e second) {
-  return (first != CMN_SUCCESS) ? first : second;
-}
-
-/**
- * @brief Acquires the global signal graph mutex.
- * @return CMN_SUCCESS on success, CMN_ERR_IO otherwise.
- */
-static cmn_error_e signals_lock(void) {
-  return (abstract_http_mutex_lock(g_signal_mutex) == 0) ? CMN_SUCCESS
-                                                         : CMN_ERR_IO;
-}
-
-/**
- * @brief Releases the global signal graph mutex.
- * @return CMN_SUCCESS on success, CMN_ERR_IO otherwise.
- */
-static cmn_error_e signals_unlock(void) {
-  return (abstract_http_mutex_unlock(g_signal_mutex) == 0) ? CMN_SUCCESS
-                                                           : CMN_ERR_IO;
-}
-
-/**
- * @brief Releases the global signal graph mutex and frees it if no nodes
- * remain.
- * @return CMN_SUCCESS on success, CMN_ERR_IO otherwise.
- */
-static cmn_error_e signals_unlock_after_unregister(void) {
-  cmn_error_e rc = signals_unlock();
-  if (g_num_nodes == 0 && g_signal_mutex != NULL && g_current_tracker == NULL) {
-    int free_rc = abstract_http_mutex_free(g_signal_mutex);
-    g_signal_mutex = NULL;
-    g_signals_initialized = 0;
-    rc = (free_rc == 0) ? rc : CMN_ERR_IO;
-  }
-  return rc;
-}
-
-/**
- * @brief Ensures the global signal mutex is initialized.
- * @return CMN_SUCCESS on success, error code otherwise.
- */
-static cmn_error_e ensure_signals_initialized(void) {
-#ifdef CMN_TESTING
-  if (g_cmn_mock_signals_init_fail) {
-    return CMN_ERR_IO;
-  }
-#endif
-  if (!g_signals_initialized) {
-    int init_rc = abstract_http_mutex_init(&g_signal_mutex);
-    g_signals_initialized = (init_rc == 0) ? 1 : 0;
-  }
-  return g_signals_initialized ? CMN_SUCCESS : CMN_ERR_IO;
-}
-
-/**
- * @brief Registers a node in the global graph.
- * @param node Pointer to the node to register.
- * @return CMN_SUCCESS on success, error code otherwise.
- */
-static cmn_error_e register_node(cmn_node_t *node) {
-  if (g_num_nodes == g_cap_nodes) {
-    void *new_ptr = NULL;
-    cmn_error_e rc;
-    size_t new_cap = g_cap_nodes == 0 ? 16 : g_cap_nodes * 2;
-    rc = cmn_realloc(g_all_nodes, new_cap * sizeof(cmn_node_t *), &new_ptr);
-    if (rc != CMN_SUCCESS) {
-      return rc;
-    }
-    g_cap_nodes = new_cap;
-    g_all_nodes = (cmn_node_t **)new_ptr;
-  }
-  g_all_nodes[g_num_nodes++] = node;
-  return CMN_SUCCESS;
-}
-
-/**
- * @brief Removes all incoming dependency edges pointing to `node` from other
- * nodes in the graph.
- * @param node The dependent node whose incoming edges should be cleared.
- * @return CMN_SUCCESS on success.
- */
-static cmn_error_e clear_incoming_dependencies(cmn_node_t *node) {
-  size_t i, j, k;
-  for (i = 0; i < g_num_nodes; i++) {
-    cmn_node_t *other = g_all_nodes[i];
-    if (other != node && other->dependents != NULL) {
-      for (j = 0; j < other->num_dependents; j++) {
-        if (other->dependents[j] == node) {
-          for (k = j; k + 1 < other->num_dependents; k++) {
-            other->dependents[k] = other->dependents[k + 1];
-          }
-          other->num_dependents--;
-          j--;
-        }
-      }
-    }
-  }
-  return CMN_SUCCESS;
-}
-
-/**
- * @brief Unregisters a node from the global graph, frees its dependents list,
- * and cleans up global state when the last node is removed.
- * @param node Pointer to the node to unregister.
- * @return CMN_SUCCESS on success, error code otherwise.
- */
-static cmn_error_e unregister_node(cmn_node_t *node) {
-  size_t i;
+static CMN_NO_DISCARD cmn_error_e
+cmn_signal_create_typed(cfc_signal_payload_u initial_val,
+                        cfc_signal_type_e type, cmn_signal_t **out_sig) {
+  cmn_signal_t *wrapper = NULL;
   cmn_error_e rc;
+  cfc_error_e cfc_rc;
 
-  rc = clear_incoming_dependencies(node);
-
-  for (i = 0; i < g_num_nodes; i++) {
-    if (g_all_nodes[i] == node) {
-      g_all_nodes[i] = g_all_nodes[--g_num_nodes];
-      break;
-    }
-  }
-  if (node->dependents) {
-    rc = signals_accum_err(rc, cmn_free((void **)&node->dependents));
-  }
-  if (g_num_nodes == 0 && g_all_nodes != NULL) {
-    cmn_error_e free_rc = cmn_free((void **)&g_all_nodes);
-    rc = signals_accum_err(rc, free_rc);
-    g_cap_nodes = 0;
-  }
-#ifdef CMN_TESTING
-  if (g_cmn_mock_signals_unregister_fail) {
-    return CMN_ERR_IO;
-  }
-#endif
-  return rc;
-}
-
-/**
- * @brief Adds a child node as a dependent to a given dependency node.
- * @param dep Pointer to the dependency node.
- * @param child Pointer to the child dependent node.
- * @return CMN_SUCCESS on success, error code otherwise.
- */
-static cmn_error_e add_dependent(cmn_node_t *dep, cmn_node_t *child) {
-  if (dep->num_dependents == dep->cap_dependents) {
-    void *new_ptr = NULL;
-    cmn_error_e rc;
-    size_t new_cap = dep->cap_dependents == 0 ? 4 : dep->cap_dependents * 2;
-    rc = cmn_realloc(dep->dependents, new_cap * sizeof(cmn_node_t *), &new_ptr);
-    if (rc != CMN_SUCCESS) {
-      return rc;
-    }
-    dep->cap_dependents = new_cap;
-    dep->dependents = (cmn_node_t **)new_ptr;
-  }
-  {
-    size_t i;
-    for (i = 0; i < dep->num_dependents; i++) {
-      if (dep->dependents[i] == child) {
-        return CMN_SUCCESS;
-      }
-    }
-  }
-  dep->dependents[dep->num_dependents++] = child;
-  return CMN_SUCCESS;
-}
-
-/**
- * @brief Resets all DFS visit marks in the global graph to unvisited (0).
- * @return CMN_SUCCESS on success.
- */
-static cmn_error_e reset_marks(void) {
-  size_t i;
-  for (i = 0; i < g_num_nodes; i++) {
-    g_all_nodes[i]->mark = 0;
-  }
-  return CMN_SUCCESS;
-}
-
-/**
- * @brief Performs depth-first search for topological sorting and cycle
- * detection.
- * @param node Pointer to the node to visit.
- * @param sorted Array to store the post-order visited nodes.
- * @param sorted_count Pointer to the current count of sorted nodes.
- * @return CMN_SUCCESS on success, CMN_ERR_INVAL if a cycle is detected.
- */
-static cmn_error_e dfs_topo(cmn_node_t *node, cmn_node_t **sorted,
-                            size_t *sorted_count) {
-  size_t i;
-  if (node->mark == 2) {
-    return CMN_SUCCESS;
-  }
-  if (node->mark == 1) {
+  if (out_sig == NULL) {
     return CMN_ERR_INVAL;
   }
-
-  node->mark = 1;
-  for (i = 0; i < node->num_dependents; i++) {
-    cmn_error_e inner_rc = dfs_topo(node->dependents[i], sorted, sorted_count);
-    if (inner_rc != CMN_SUCCESS) {
-      return inner_rc;
-    }
+#ifdef CMN_TESTING
+  if (g_cmn_mock_signals_init_fail != 0) {
+    return CMN_ERR_IO;
   }
-  node->mark = 2;
-  sorted[*sorted_count] = node;
-  (*sorted_count)++;
-  return CMN_SUCCESS;
-}
+#endif
 
-/**
- * @brief Propagates an update starting from a modified signal node in
- * topological order, re-tracking dynamic dependencies during evaluation.
- * @param start_node Pointer to the signal node that was updated.
- * @return CMN_SUCCESS on success, error code otherwise.
- */
-static cmn_error_e propagate_update(cmn_node_t *start_node) {
-  cmn_node_t **sorted = NULL;
-  size_t sorted_count = 0;
-  cmn_error_e rc;
-  size_t i;
-
-  rc = reset_marks();
-  rc = signals_accum_err(
-      rc, cmn_calloc(g_num_nodes, sizeof(cmn_node_t *), (void **)&sorted));
+  rc = cmn_calloc(1, sizeof(cmn_signal_t), (void **)&wrapper);
   if (rc != CMN_SUCCESS) {
     return rc;
   }
 
-  rc = dfs_topo(start_node, sorted, &sorted_count);
-  if (rc != CMN_SUCCESS) {
-    cmn_error_e free_rc = cmn_free((void **)&sorted);
-    return (free_rc != CMN_SUCCESS) ? free_rc : rc;
+  cfc_rc = cfc_signal_create(initial_val, type, NULL, &wrapper->cfc_sig);
+  if (cfc_rc != CFC_OK) {
+    return cmn_error_combine(cmn_error_map_cfc(cfc_rc),
+                             cmn_free((void **)&wrapper));
   }
 
-  for (i = sorted_count; i > 0; i--) {
-    cmn_node_t *n = sorted[i - 1];
-    if (n->type == NODE_TYPE_COMPUTED) {
-      struct cmn_computed_s *comp = (struct cmn_computed_s *)n;
-      cmn_node_t *prev_tracker = g_current_tracker;
-      rc = signals_accum_err(rc, clear_incoming_dependencies(n));
-      g_current_tracker = n;
-      rc = signals_accum_err(rc, signals_unlock());
-      {
-        cmn_error_e eval_rc =
-            comp->compute_fn(comp->userdata, &comp->cached_value);
-        if (eval_rc != CMN_SUCCESS) {
-          cmn_error_e free_rc;
-          rc = signals_accum_err(eval_rc, signals_lock());
-          g_current_tracker = prev_tracker;
-          free_rc = cmn_free((void **)&sorted);
-          return (free_rc != CMN_SUCCESS) ? free_rc : rc;
-        }
-      }
-      rc = signals_accum_err(rc, signals_lock());
-      g_current_tracker = prev_tracker;
-    } else if (n->type == NODE_TYPE_EFFECT) {
-      struct cmn_effect_s *eff = (struct cmn_effect_s *)n;
-      cmn_node_t *prev_tracker = g_current_tracker;
-      rc = signals_accum_err(rc, clear_incoming_dependencies(n));
-      g_current_tracker = n;
-      rc = signals_accum_err(rc, signals_unlock());
-      {
-        cmn_error_e eff_rc = eff->effect_fn(eff->userdata);
-        if (eff_rc != CMN_SUCCESS) {
-          cmn_error_e free_rc;
-          rc = signals_accum_err(eff_rc, signals_lock());
-          g_current_tracker = prev_tracker;
-          free_rc = cmn_free((void **)&sorted);
-          return (free_rc != CMN_SUCCESS) ? free_rc : rc;
-        }
-      }
-      rc = signals_accum_err(rc, signals_lock());
-      g_current_tracker = prev_tracker;
-    }
-  }
-
-  return signals_accum_err(rc, cmn_free((void **)&sorted));
+  *out_sig = wrapper;
+  return CMN_SUCCESS;
 }
 
-/* --- Signal (Writable) --- */
-
 /**
- * @brief Creates a new integer signal.
+ * @brief Creates a new 32-bit integer signal.
  * @param initial_val The initial value of the signal.
  * @param out_sig Pointer to store the created signal.
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_signal_int_create(int initial_val, cmn_signal_t **out_sig) {
-  cmn_error_e rc;
-  cmn_signal_t *sig = NULL;
-
-  if (out_sig == NULL) {
-    return CMN_ERR_INVAL;
-  }
-  rc = ensure_signals_initialized();
-  if (rc != CMN_SUCCESS) {
-    return rc;
-  }
-
-  rc = cmn_calloc(1, sizeof(cmn_signal_t), (void **)&sig);
-  if (rc != CMN_SUCCESS) {
-    return rc;
-  }
-
-  sig->base.type = NODE_TYPE_SIGNAL;
-  sig->value = initial_val;
-
-  rc = signals_lock();
-  rc = signals_accum_err(rc, register_node((cmn_node_t *)sig));
-  if (rc != CMN_SUCCESS) {
-    cmn_error_e free_rc = cmn_free((void **)&sig);
-    rc = signals_accum_err(rc, signals_unlock());
-    return (free_rc != CMN_SUCCESS) ? free_rc : rc;
-  }
-  rc = signals_unlock();
-
-  *out_sig = sig;
-  return rc;
-}
-
-/**
- * @brief Sets a new value for an integer signal, triggering dependents.
- * @param sig The signal to modify.
- * @param new_val The new value to set.
- * @return CMN_SUCCESS on success, error code otherwise.
- */
-cmn_error_e cmn_signal_int_set(cmn_signal_t *sig, int new_val) {
-  cmn_error_e rc;
-  if (sig == NULL) {
-    return CMN_ERR_INVAL;
-  }
-
-  rc = ensure_signals_initialized();
-  if (rc != CMN_SUCCESS) {
-    return rc;
-  }
-  rc = signals_lock();
-
-  if (sig->value != new_val) {
-    sig->value = new_val;
-    rc = signals_accum_err(rc, propagate_update((cmn_node_t *)sig));
-    if (rc != CMN_SUCCESS) {
-      return signals_accum_err(rc, signals_unlock());
-    }
-  }
-
-  return signals_accum_err(rc, signals_unlock());
+  cfc_signal_payload_u payload;
+  payload.i32_val = (int32_t)initial_val;
+  return cmn_signal_create_typed(payload, CFC_SIGNAL_TYPE_INT32, out_sig);
 }
 
 /**
@@ -466,26 +124,208 @@ cmn_error_e cmn_signal_int_set(cmn_signal_t *sig, int new_val) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_signal_int_get(cmn_signal_t *sig, int *out_val) {
-  cmn_error_e rc;
-  if (sig == NULL || out_val == NULL) {
+  int32_t val32 = 0;
+  cfc_error_e cfc_rc;
+
+  if (sig == NULL || sig->cfc_sig == NULL || out_val == NULL) {
     return CMN_ERR_INVAL;
   }
+#ifdef CMN_TESTING
+  if (g_cmn_mock_signals_init_fail != 0) {
+    return CMN_ERR_IO;
+  }
+#endif
 
-  rc = ensure_signals_initialized();
+  cfc_rc = cfc_signal_int32_get(sig->cfc_sig, &val32);
+  if (cfc_rc != CFC_OK) {
+    return cmn_error_map_cfc(cfc_rc);
+  }
+  *out_val = (int)val32;
+  return CMN_SUCCESS;
+}
+
+/**
+ * @brief Sets a new value for an integer signal, triggering dependents.
+ * @param sig The signal to modify.
+ * @param new_val The new value to set.
+ * @return CMN_SUCCESS on success, error code otherwise.
+ */
+cmn_error_e cmn_signal_int_set(cmn_signal_t *sig, int new_val) {
+  if (sig == NULL || sig->cfc_sig == NULL) {
+    return CMN_ERR_INVAL;
+  }
+#ifdef CMN_TESTING
+  if (g_cmn_mock_signals_init_fail != 0) {
+    return CMN_ERR_IO;
+  }
+#endif
+
+  return cmn_error_map_cfc(
+      cfc_signal_int32_set(sig->cfc_sig, (int32_t)new_val));
+}
+
+/**
+ * @brief Creates a deep-copied owned string signal.
+ * @param initial_val Initial NUL-terminated string (or NULL).
+ * @param out_sig Pointer to store the created signal.
+ * @return CMN_SUCCESS on success, error code otherwise.
+ */
+cmn_error_e cmn_signal_string_create(const char *initial_val,
+                                     cmn_signal_t **out_sig) {
+  cmn_signal_t *wrapper = NULL;
+  cmn_error_e rc;
+  cfc_error_e cfc_rc;
+
+  if (out_sig == NULL) {
+    return CMN_ERR_INVAL;
+  }
+#ifdef CMN_TESTING
+  if (g_cmn_mock_signals_init_fail != 0) {
+    return CMN_ERR_IO;
+  }
+#endif
+
+  rc = cmn_calloc(1, sizeof(cmn_signal_t), (void **)&wrapper);
   if (rc != CMN_SUCCESS) {
     return rc;
   }
-  rc = signals_lock();
 
-  if (g_current_tracker != NULL) {
-    cmn_error_e add_rc = add_dependent((cmn_node_t *)sig, g_current_tracker);
-    if (add_rc != CMN_SUCCESS) {
-      return signals_accum_err(add_rc, signals_unlock());
-    }
+  cfc_rc = cfc_signal_string_create(initial_val, &wrapper->cfc_sig);
+  if (cfc_rc != CFC_OK) {
+    return cmn_error_combine(cmn_error_map_cfc(cfc_rc),
+                             cmn_free((void **)&wrapper));
   }
 
-  *out_val = sig->value;
-  return signals_accum_err(rc, signals_unlock());
+  *out_sig = wrapper;
+  return CMN_SUCCESS;
+}
+
+/**
+ * @brief Gets the current borrowed NUL-terminated string of a string signal.
+ * @param sig The string signal to query.
+ * @param out_val Pointer to store the borrowed string view.
+ * @return CMN_SUCCESS on success, error code otherwise.
+ */
+cmn_error_e cmn_signal_string_get(cmn_signal_t *sig, const char **out_val) {
+  if (sig == NULL || sig->cfc_sig == NULL || out_val == NULL) {
+    return CMN_ERR_INVAL;
+  }
+  return cmn_error_map_cfc(cfc_signal_string_get(sig->cfc_sig, out_val));
+}
+
+/**
+ * @brief Deep-copies `new_val` into a string signal and propagates updates.
+ * @param sig The string signal to modify.
+ * @param new_val New NUL-terminated string (or NULL).
+ * @return CMN_SUCCESS on success, error code otherwise.
+ */
+cmn_error_e cmn_signal_string_set(cmn_signal_t *sig, const char *new_val) {
+  if (sig == NULL || sig->cfc_sig == NULL) {
+    return CMN_ERR_INVAL;
+  }
+  return cmn_error_map_cfc(cfc_signal_string_set(sig->cfc_sig, new_val));
+}
+
+/**
+ * @brief Creates a 64-bit floating-point signal.
+ * @param initial_val Initial double value.
+ * @param out_sig Pointer to store the created signal.
+ * @return CMN_SUCCESS on success, error code otherwise.
+ */
+cmn_error_e cmn_signal_float64_create(double initial_val,
+                                      cmn_signal_t **out_sig) {
+  cfc_signal_payload_u payload;
+  payload.f64_val = initial_val;
+  return cmn_signal_create_typed(payload, CFC_SIGNAL_TYPE_FLOAT64, out_sig);
+}
+
+/**
+ * @brief Gets the current value of a 64-bit floating-point signal.
+ * @param sig The float64 signal to query.
+ * @param out_val Pointer to store the current double value.
+ * @return CMN_SUCCESS on success, error code otherwise.
+ */
+cmn_error_e cmn_signal_float64_get(cmn_signal_t *sig, double *out_val) {
+  if (sig == NULL || sig->cfc_sig == NULL || out_val == NULL) {
+    return CMN_ERR_INVAL;
+  }
+  return cmn_error_map_cfc(cfc_signal_float64_get(sig->cfc_sig, out_val));
+}
+
+/**
+ * @brief Sets a new value for a 64-bit floating-point signal.
+ * @param sig The float64 signal to modify.
+ * @param new_val New double value.
+ * @return CMN_SUCCESS on success, error code otherwise.
+ */
+cmn_error_e cmn_signal_float64_set(cmn_signal_t *sig, double new_val) {
+  if (sig == NULL || sig->cfc_sig == NULL) {
+    return CMN_ERR_INVAL;
+  }
+  return cmn_error_map_cfc(cfc_signal_float64_set(sig->cfc_sig, new_val));
+}
+
+/**
+ * @brief Creates a boolean signal.
+ * @param initial_val Initial `cmn_bool_t` value.
+ * @param out_sig Pointer to store the created signal.
+ * @return CMN_SUCCESS on success, error code otherwise.
+ */
+cmn_error_e cmn_signal_bool_create(cmn_bool_t initial_val,
+                                   cmn_signal_t **out_sig) {
+  cfc_signal_payload_u payload;
+  payload.bool_val = (initial_val != CMN_FALSE) ? CFC_TRUE : CFC_FALSE;
+  return cmn_signal_create_typed(payload, CFC_SIGNAL_TYPE_BOOL, out_sig);
+}
+
+/**
+ * @brief Gets the current value of a boolean signal.
+ * @param sig The boolean signal to query.
+ * @param out_val Pointer to store the current `cmn_bool_t` value.
+ * @return CMN_SUCCESS on success, error code otherwise.
+ */
+cmn_error_e cmn_signal_bool_get(cmn_signal_t *sig, cmn_bool_t *out_val) {
+  cfc_bool_e bval = CFC_FALSE;
+  cfc_error_e cfc_rc;
+
+  if (sig == NULL || sig->cfc_sig == NULL || out_val == NULL) {
+    return CMN_ERR_INVAL;
+  }
+  cfc_rc = cfc_signal_bool_get(sig->cfc_sig, &bval);
+  if (cfc_rc != CFC_OK) {
+    return cmn_error_map_cfc(cfc_rc);
+  }
+  *out_val = (bval != CFC_FALSE) ? CMN_TRUE : CMN_FALSE;
+  return CMN_SUCCESS;
+}
+
+/**
+ * @brief Sets a new value for a boolean signal.
+ * @param sig The boolean signal to modify.
+ * @param new_val New `cmn_bool_t` value.
+ * @return CMN_SUCCESS on success, error code otherwise.
+ */
+cmn_error_e cmn_signal_bool_set(cmn_signal_t *sig, cmn_bool_t new_val) {
+  if (sig == NULL || sig->cfc_sig == NULL) {
+    return CMN_ERR_INVAL;
+  }
+  return cmn_error_map_cfc(cfc_signal_bool_set(
+      sig->cfc_sig, (new_val != CMN_FALSE) ? CFC_TRUE : CFC_FALSE));
+}
+
+/**
+ * @brief Retrieves the underlying `cfc_signal_t *` handle wrapped by `sig`.
+ * @param sig Non-NULL signal handle.
+ * @param out_cfc_sig Non-NULL output receiving borrowed `cfc_signal_t *`.
+ * @return CMN_SUCCESS on success, or CMN_ERR_INVAL if `sig` or `out_cfc_sig` is
+ * NULL or uninitialized.
+ */
+cmn_error_e cmn_signal_get_cfc(cmn_signal_t *sig, cfc_signal_t **out_cfc_sig) {
+  if (sig == NULL || sig->cfc_sig == NULL || out_cfc_sig == NULL) {
+    return CMN_ERR_INVAL;
+  }
+  *out_cfc_sig = sig->cfc_sig;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -494,26 +334,57 @@ cmn_error_e cmn_signal_int_get(cmn_signal_t *sig, int *out_val) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_signal_destroy(cmn_signal_t **sig) {
-  cmn_error_e rc;
+  cfc_error_e cfc_rc;
+
   if (sig == NULL || *sig == NULL) {
     return CMN_ERR_INVAL;
   }
-
-  rc = ensure_signals_initialized();
-  if (rc != CMN_SUCCESS) {
-    return rc;
+#ifdef CMN_TESTING
+  if (g_cmn_mock_signals_init_fail != 0 ||
+      g_cmn_mock_signals_unregister_fail != 0) {
+    return CMN_ERR_IO;
   }
-  rc = signals_lock();
-  rc = signals_accum_err(rc, unregister_node((cmn_node_t *)*sig));
-  if (rc != CMN_SUCCESS) {
-    return signals_accum_err(rc, signals_unlock());
-  }
-  rc = signals_unlock_after_unregister();
+#endif
 
-  return signals_accum_err(rc, cmn_free((void **)sig));
+  cfc_rc = cfc_signal_destroy(&(*sig)->cfc_sig);
+  return cmn_error_combine(cmn_error_map_cfc(cfc_rc), cmn_free((void **)sig));
 }
 
-/* --- Computed (Derived) --- */
+/**
+ * @brief Begins a coalesced signal mutation batch on the default signal graph.
+ * @return CMN_SUCCESS on success, error code otherwise.
+ */
+cmn_error_e cmn_signal_batch_begin(void) {
+  return cmn_error_map_cfc(cfc_signal_batch_begin(NULL));
+}
+
+/**
+ * @brief Ends a coalesced signal mutation batch, flushing topological updates.
+ * @return CMN_SUCCESS on success, error code otherwise.
+ */
+cmn_error_e cmn_signal_batch_end(void) {
+  return cmn_error_map_cfc(cfc_signal_batch_end(NULL));
+}
+
+/**
+ * @brief Trampoline bridging `cmn_compute_int_fn` into `cfc_compute_int32_fn`.
+ * @param userdata Pointer to `cmn_computed_t` wrapper.
+ * @param out_val Output receiving computed `int32_t` value.
+ * @return CFC_OK on success, or translated error code.
+ */
+static CFC_NO_DISCARD cfc_error_e
+cmn_computed_int32_trampoline(void *userdata, int32_t *out_val) {
+  cmn_computed_t *wrapper = (cmn_computed_t *)userdata;
+  int val = 0;
+  cmn_error_e rc;
+
+  rc = wrapper->compute_fn(wrapper->userdata, &val);
+  if (rc != CMN_SUCCESS) {
+    return cmn_error_map_to_cfc(rc);
+  }
+  *out_val = (int32_t)val;
+  return CFC_OK;
+}
 
 /**
  * @brief Creates a new computed integer signal.
@@ -524,61 +395,35 @@ cmn_error_e cmn_signal_destroy(cmn_signal_t **sig) {
  */
 cmn_error_e cmn_computed_int_create(cmn_compute_int_fn compute_fn,
                                     void *userdata, cmn_computed_t **out_comp) {
+  cmn_computed_t *wrapper = NULL;
   cmn_error_e rc;
-  cmn_computed_t *comp = NULL;
-  cmn_node_t *prev_tracker;
+  cfc_error_e cfc_rc;
 
   if (compute_fn == NULL || out_comp == NULL) {
     return CMN_ERR_INVAL;
   }
-  rc = ensure_signals_initialized();
+#ifdef CMN_TESTING
+  if (g_cmn_mock_signals_init_fail != 0) {
+    return CMN_ERR_IO;
+  }
+#endif
+
+  rc = cmn_calloc(1, sizeof(cmn_computed_t), (void **)&wrapper);
   if (rc != CMN_SUCCESS) {
     return rc;
   }
+  wrapper->compute_fn = compute_fn;
+  wrapper->userdata = userdata;
 
-  rc = cmn_calloc(1, sizeof(cmn_computed_t), (void **)&comp);
-  if (rc != CMN_SUCCESS) {
-    return rc;
+  cfc_rc = cfc_computed_int32_create(cmn_computed_int32_trampoline, wrapper,
+                                     &wrapper->cfc_comp);
+  if (cfc_rc != CFC_OK) {
+    return cmn_error_combine(cmn_error_map_cfc(cfc_rc),
+                             cmn_free((void **)&wrapper));
   }
 
-  comp->base.type = NODE_TYPE_COMPUTED;
-  comp->compute_fn = compute_fn;
-  comp->userdata = userdata;
-
-  rc = signals_lock();
-  rc = signals_accum_err(rc, register_node((cmn_node_t *)comp));
-  if (rc != CMN_SUCCESS) {
-    cmn_error_e free_rc = cmn_free((void **)&comp);
-    rc = signals_accum_err(rc, signals_unlock());
-    return (free_rc != CMN_SUCCESS) ? free_rc : rc;
-  }
-
-  prev_tracker = g_current_tracker;
-  g_current_tracker = (cmn_node_t *)comp;
-  rc = signals_accum_err(rc, signals_unlock());
-  {
-    cmn_error_e eval_rc = comp->compute_fn(comp->userdata, &comp->cached_value);
-    if (eval_rc != CMN_SUCCESS) {
-      cmn_error_e unreg_rc;
-      cmn_error_e free_rc;
-      rc = signals_accum_err(rc, signals_lock());
-      g_current_tracker = prev_tracker;
-      unreg_rc = unregister_node((cmn_node_t *)comp);
-      rc = signals_accum_err(rc, signals_unlock());
-      free_rc = cmn_free((void **)&comp);
-      if (unreg_rc != CMN_SUCCESS) {
-        return unreg_rc;
-      }
-      return (free_rc != CMN_SUCCESS) ? free_rc : eval_rc;
-    }
-  }
-  rc = signals_accum_err(rc, signals_lock());
-  g_current_tracker = prev_tracker;
-
-  rc = signals_accum_err(rc, signals_unlock());
-
-  *out_comp = comp;
-  return rc;
+  *out_comp = wrapper;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -588,26 +433,24 @@ cmn_error_e cmn_computed_int_create(cmn_compute_int_fn compute_fn,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_computed_int_get(cmn_computed_t *comp, int *out_val) {
-  cmn_error_e rc;
-  if (comp == NULL || out_val == NULL) {
+  int32_t val32 = 0;
+  cfc_error_e cfc_rc;
+
+  if (comp == NULL || comp->cfc_comp == NULL || out_val == NULL) {
     return CMN_ERR_INVAL;
   }
-
-  rc = ensure_signals_initialized();
-  if (rc != CMN_SUCCESS) {
-    return rc;
+#ifdef CMN_TESTING
+  if (g_cmn_mock_signals_init_fail != 0) {
+    return CMN_ERR_IO;
   }
-  rc = signals_lock();
+#endif
 
-  if (g_current_tracker != NULL) {
-    cmn_error_e add_rc = add_dependent((cmn_node_t *)comp, g_current_tracker);
-    if (add_rc != CMN_SUCCESS) {
-      return signals_accum_err(add_rc, signals_unlock());
-    }
+  cfc_rc = cfc_computed_int32_get(comp->cfc_comp, &val32);
+  if (cfc_rc != CFC_OK) {
+    return cmn_error_map_cfc(cfc_rc);
   }
-
-  *out_val = comp->cached_value;
-  return signals_accum_err(rc, signals_unlock());
+  *out_val = (int)val32;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -616,26 +459,73 @@ cmn_error_e cmn_computed_int_get(cmn_computed_t *comp, int *out_val) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_computed_destroy(cmn_computed_t **comp) {
-  cmn_error_e rc;
+  cfc_error_e cfc_rc;
+
   if (comp == NULL || *comp == NULL) {
     return CMN_ERR_INVAL;
   }
+#ifdef CMN_TESTING
+  if (g_cmn_mock_signals_init_fail != 0 ||
+      g_cmn_mock_signals_unregister_fail != 0) {
+    return CMN_ERR_IO;
+  }
+#endif
 
-  rc = ensure_signals_initialized();
+  cfc_rc = cfc_computed_destroy(&(*comp)->cfc_comp);
+  return cmn_error_combine(cmn_error_map_cfc(cfc_rc), cmn_free((void **)comp));
+}
+
+/**
+ * @brief Trampoline bridging `cmn_effect_fn` into `cfc_effect_fn`.
+ * @param userdata Pointer to `cmn_effect_t` wrapper.
+ * @return CFC_OK on success, or translated error code.
+ */
+static CFC_NO_DISCARD cfc_error_e cmn_effect_trampoline(void *userdata) {
+  cmn_effect_t *wrapper = (cmn_effect_t *)userdata;
+  return cmn_error_map_to_cfc(wrapper->effect_fn(wrapper->userdata));
+}
+
+/**
+ * @brief Internal helper creating an effect with an optional UI dispatcher.
+ * @param disp_ptr Optional `cfc_ui_dispatcher_t *` (or NULL for synchronous).
+ * @param effect_fn Effect callback.
+ * @param userdata User data passed to `effect_fn`.
+ * @param out_effect Output pointer receiving created effect handle.
+ * @return CMN_SUCCESS on success, or error code.
+ */
+static CMN_NO_DISCARD cmn_error_e cmn_effect_create_internal(
+    const cfc_ui_dispatcher_t *disp_ptr, cmn_effect_fn effect_fn,
+    void *userdata, cmn_effect_t **out_effect) {
+  cmn_effect_t *wrapper = NULL;
+  cmn_error_e rc;
+  cfc_error_e cfc_rc;
+
+  if (effect_fn == NULL || out_effect == NULL) {
+    return CMN_ERR_INVAL;
+  }
+#ifdef CMN_TESTING
+  if (g_cmn_mock_signals_init_fail != 0) {
+    return CMN_ERR_IO;
+  }
+#endif
+
+  rc = cmn_calloc(1, sizeof(cmn_effect_t), (void **)&wrapper);
   if (rc != CMN_SUCCESS) {
     return rc;
   }
-  rc = signals_lock();
-  rc = signals_accum_err(rc, unregister_node((cmn_node_t *)*comp));
-  if (rc != CMN_SUCCESS) {
-    return signals_accum_err(rc, signals_unlock());
+  wrapper->effect_fn = effect_fn;
+  wrapper->userdata = userdata;
+
+  cfc_rc = cfc_effect_create(cmn_effect_trampoline, NULL, wrapper, disp_ptr,
+                             NULL, &wrapper->cfc_eff);
+  if (cfc_rc != CFC_OK) {
+    return cmn_error_combine(cmn_error_map_cfc(cfc_rc),
+                             cmn_free((void **)&wrapper));
   }
-  rc = signals_unlock_after_unregister();
 
-  return signals_accum_err(rc, cmn_free((void **)comp));
+  *out_effect = wrapper;
+  return CMN_SUCCESS;
 }
-
-/* --- Effect (Side-effects) --- */
 
 /**
  * @brief Creates a new reactive effect that runs when its dependencies change.
@@ -646,61 +536,29 @@ cmn_error_e cmn_computed_destroy(cmn_computed_t **comp) {
  */
 cmn_error_e cmn_effect_create(cmn_effect_fn effect_fn, void *userdata,
                               cmn_effect_t **out_effect) {
+  return cmn_effect_create_internal(NULL, effect_fn, userdata, out_effect);
+}
+
+/**
+ * @brief Creates a reactive effect marshaled onto `app`'s native UI thread via
+ * `cmn_app_get_cfc_dispatcher`.
+ * @param app Non-NULL application instance providing the UI dispatcher.
+ * @param effect_fn The function to execute.
+ * @param userdata User data passed to the effect function.
+ * @param out_effect Pointer to store the created effect.
+ * @return CMN_SUCCESS on success, error code otherwise.
+ */
+cmn_error_e cmn_effect_create_with_app(cmn_app_t *app, cmn_effect_fn effect_fn,
+                                       void *userdata,
+                                       cmn_effect_t **out_effect) {
+  cfc_ui_dispatcher_t disp;
   cmn_error_e rc;
-  cmn_effect_t *effect = NULL;
-  cmn_node_t *prev_tracker;
 
-  if (effect_fn == NULL || out_effect == NULL) {
-    return CMN_ERR_INVAL;
-  }
-  rc = ensure_signals_initialized();
+  rc = cmn_app_get_cfc_dispatcher(app, &disp);
   if (rc != CMN_SUCCESS) {
     return rc;
   }
-
-  rc = cmn_calloc(1, sizeof(cmn_effect_t), (void **)&effect);
-  if (rc != CMN_SUCCESS) {
-    return rc;
-  }
-
-  effect->base.type = NODE_TYPE_EFFECT;
-  effect->effect_fn = effect_fn;
-  effect->userdata = userdata;
-
-  rc = signals_lock();
-  rc = signals_accum_err(rc, register_node((cmn_node_t *)effect));
-  if (rc != CMN_SUCCESS) {
-    cmn_error_e free_rc = cmn_free((void **)&effect);
-    rc = signals_accum_err(rc, signals_unlock());
-    return (free_rc != CMN_SUCCESS) ? free_rc : rc;
-  }
-
-  prev_tracker = g_current_tracker;
-  g_current_tracker = (cmn_node_t *)effect;
-  rc = signals_accum_err(rc, signals_unlock());
-  {
-    cmn_error_e init_rc = effect->effect_fn(effect->userdata);
-    if (init_rc != CMN_SUCCESS) {
-      cmn_error_e unreg_rc;
-      cmn_error_e free_rc;
-      rc = signals_accum_err(rc, signals_lock());
-      g_current_tracker = prev_tracker;
-      unreg_rc = unregister_node((cmn_node_t *)effect);
-      rc = signals_accum_err(rc, signals_unlock());
-      free_rc = cmn_free((void **)&effect);
-      if (unreg_rc != CMN_SUCCESS) {
-        return unreg_rc;
-      }
-      return (free_rc != CMN_SUCCESS) ? free_rc : init_rc;
-    }
-  }
-  rc = signals_accum_err(rc, signals_lock());
-  g_current_tracker = prev_tracker;
-
-  rc = signals_accum_err(rc, signals_unlock());
-
-  *out_effect = effect;
-  return rc;
+  return cmn_effect_create_internal(&disp, effect_fn, userdata, out_effect);
 }
 
 /**
@@ -709,21 +567,123 @@ cmn_error_e cmn_effect_create(cmn_effect_fn effect_fn, void *userdata,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_effect_destroy(cmn_effect_t **effect) {
-  cmn_error_e rc;
+  cfc_error_e cfc_rc;
+
   if (effect == NULL || *effect == NULL) {
     return CMN_ERR_INVAL;
   }
-
-  rc = ensure_signals_initialized();
-  if (rc != CMN_SUCCESS) {
-    return rc;
+#ifdef CMN_TESTING
+  if (g_cmn_mock_signals_init_fail != 0 ||
+      g_cmn_mock_signals_unregister_fail != 0) {
+    return CMN_ERR_IO;
   }
-  rc = signals_lock();
-  rc = signals_accum_err(rc, unregister_node((cmn_node_t *)*effect));
-  if (rc != CMN_SUCCESS) {
-    return signals_accum_err(rc, signals_unlock());
-  }
-  rc = signals_unlock_after_unregister();
+#endif
 
-  return signals_accum_err(rc, cmn_free((void **)effect));
+  cfc_rc = cfc_effect_destroy(&(*effect)->cfc_eff);
+  return cmn_error_combine(cmn_error_map_cfc(cfc_rc),
+                           cmn_free((void **)effect));
+}
+
+/**
+ * @brief Registers a `cmn_signal_t` under `key` in the global state registry.
+ * @param key Non-NULL, non-empty key identifier.
+ * @param sig Non-NULL signal handle to register.
+ * @return CMN_SUCCESS on success, error code otherwise.
+ */
+cmn_error_e cmn_state_registry_register(const char *key, cmn_signal_t *sig) {
+  cfc_state_registry_t *reg = NULL;
+  cfc_error_e cfc_rc;
+
+  if (key == NULL || sig == NULL || sig->cfc_sig == NULL) {
+    return CMN_ERR_INVAL;
+  }
+  cfc_rc = cfc_state_registry_get_global(&reg);
+  if (cfc_rc != CFC_OK) {
+    return cmn_error_map_cfc(cfc_rc);
+  }
+  return cmn_error_map_cfc(
+      cfc_state_registry_register_signal(reg, key, sig->cfc_sig));
+}
+
+/**
+ * @brief Unregisters `key` from the global state registry.
+ * @param key Non-NULL, non-empty key identifier.
+ * @return CMN_SUCCESS on success, error code otherwise.
+ */
+cmn_error_e cmn_state_registry_unregister(const char *key) {
+  cfc_state_registry_t *reg = NULL;
+  cfc_error_e cfc_rc;
+
+  if (key == NULL) {
+    return CMN_ERR_INVAL;
+  }
+  cfc_rc = cfc_state_registry_get_global(&reg);
+  if (cfc_rc != CFC_OK) {
+    return cmn_error_map_cfc(cfc_rc);
+  }
+  return cmn_error_map_cfc(cfc_state_registry_unregister_signal(reg, key));
+}
+
+/**
+ * @brief Reads an integer value from a signal registered under `key`.
+ * @param key Non-NULL, non-empty key identifier.
+ * @param out_val Non-NULL output receiving current integer value.
+ * @return CMN_SUCCESS on success, error code otherwise.
+ */
+cmn_error_e cmn_state_registry_get_int(const char *key, int *out_val) {
+  cfc_state_registry_t *reg = NULL;
+  cfc_signal_t *cfc_sig = NULL;
+  int32_t val32 = 0;
+  cfc_error_e cfc_rc;
+
+  if (key == NULL || out_val == NULL) {
+    return CMN_ERR_INVAL;
+  }
+  cfc_rc = cfc_state_registry_get_global(&reg);
+  if (cfc_rc != CFC_OK) {
+    return cmn_error_map_cfc(cfc_rc);
+  }
+  cfc_rc = cfc_state_registry_get_signal(reg, key, &cfc_sig);
+  if (cfc_rc != CFC_OK) {
+    return cmn_error_map_cfc(cfc_rc);
+  }
+  cfc_rc = cfc_signal_int32_get(cfc_sig, &val32);
+  if (cfc_rc != CFC_OK) {
+    return cmn_error_map_cfc(cfc_rc);
+  }
+  *out_val = (int)val32;
+  return CMN_SUCCESS;
+}
+
+/**
+ * @brief Sets an integer value on a signal registered under `key`.
+ * @param key Non-NULL, non-empty key identifier.
+ * @param val New integer value to assign.
+ * @return CMN_SUCCESS on success, error code otherwise.
+ */
+cmn_error_e cmn_state_registry_set_int(const char *key, int val) {
+  cfc_state_registry_t *reg = NULL;
+  cfc_signal_t *cfc_sig = NULL;
+  cfc_error_e cfc_rc;
+
+  if (key == NULL) {
+    return CMN_ERR_INVAL;
+  }
+  cfc_rc = cfc_state_registry_get_global(&reg);
+  if (cfc_rc != CFC_OK) {
+    return cmn_error_map_cfc(cfc_rc);
+  }
+  cfc_rc = cfc_state_registry_get_signal(reg, key, &cfc_sig);
+  if (cfc_rc != CFC_OK) {
+    return cmn_error_map_cfc(cfc_rc);
+  }
+  return cmn_error_map_cfc(cfc_signal_int32_set(cfc_sig, (int32_t)val));
+}
+
+/**
+ * @brief Resets and shuts down the global state registry singleton.
+ * @return CMN_SUCCESS on success, error code otherwise.
+ */
+cmn_error_e cmn_state_registry_reset(void) {
+  return cmn_error_map_cfc(cfc_state_registry_shutdown_global());
 }

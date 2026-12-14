@@ -16,11 +16,13 @@
  */
 cmn_error_e cmn_automation_click(void *widget) {
   cmn_widget_kind_e kind;
-  if (widget == NULL) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+
+  rc = cmn_widget_get_kind(widget, &kind);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
-  if (cmn_widget_get_kind(widget, &kind) != CMN_SUCCESS ||
-      kind != CMN_WIDGET_KIND_BUTTON) {
+  if (kind != CMN_WIDGET_KIND_BUTTON) {
     return CMN_ERR_INVAL;
   }
 
@@ -38,12 +40,15 @@ cmn_error_e cmn_automation_click(void *widget) {
 cmn_error_e cmn_automation_type_text(void *widget, const char *text,
                                      int delay_ms_per_char) {
   cmn_widget_kind_e kind;
-  if (widget == NULL || text == NULL || delay_ms_per_char < 0) {
+  cmn_error_e rc;
+
+  if (text == NULL || delay_ms_per_char < 0) {
     return CMN_ERR_INVAL;
   }
 
-  if (cmn_widget_get_kind(widget, &kind) != CMN_SUCCESS) {
-    return CMN_ERR_INVAL;
+  rc = cmn_widget_get_kind(widget, &kind);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
 
   if (kind == CMN_WIDGET_KIND_TEXTBOX) {
@@ -64,11 +69,17 @@ cmn_error_e cmn_automation_type_text(void *widget, const char *text,
  */
 cmn_error_e cmn_automation_send_key(cmn_window_t *win, cmn_keycode_e key) {
   cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
-  cmn_error_e rc = cmn_widget_get_kind(win, &kind);
-  if (rc != CMN_SUCCESS || kind != CMN_WIDGET_KIND_WINDOW) {
+  cmn_error_e rc;
+
+  rc = cmn_widget_get_kind(win, &kind);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (kind != CMN_WIDGET_KIND_WINDOW) {
     return CMN_ERR_INVAL;
   }
-  if (key < CMN_KEY_TAB || key > CMN_KEY_RIGHT) {
+  if ((unsigned int)key < (unsigned int)CMN_KEY_TAB ||
+      (unsigned int)key > (unsigned int)CMN_KEY_RIGHT) {
     return CMN_ERR_INVAL;
   }
 
@@ -77,7 +88,8 @@ cmn_error_e cmn_automation_send_key(cmn_window_t *win, cmn_keycode_e key) {
 
 #if !defined(_WIN32) && !defined(__APPLE__) && !defined(__linux__) &&          \
     !defined(__CYGWIN__) && !defined(__unix__) && !defined(__EMSCRIPTEN__) &&  \
-    !defined(__ANDROID__)
+    !defined(__ANDROID__) && !defined(__DOS__) && !defined(__MSDOS__) &&       \
+    !defined(MSDOS) && !defined(__WATCOMC__)
 
 /**
  * @brief Captures a screenshot of a window and saves it to a file.

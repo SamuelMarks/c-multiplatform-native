@@ -30,6 +30,46 @@ static cmn_error_e handle_button_click(void *userdata) {
 }
 
 /**
+ * @brief Preserves the first non-zero integer status code during teardown.
+ * @param cur Previously accumulated status code.
+ * @param next Newly observed status code.
+ * @return `cur` if non-zero, otherwise `next`.
+ */
+static int calc_acc_err(int cur, int next) { return (cur != 0) ? cur : next; }
+
+/**
+ * @brief Releases any partially allocated fields of `ctx` and `ctx` itself.
+ * @param ctx_ptr Non-NULL address of `hello_world_app_t *`.
+ * @return First non-success teardown error, or `CMN_SUCCESS`.
+ */
+static cmn_error_e hello_world_ctx_free(hello_world_app_t **ctx_ptr) {
+  hello_world_app_t *ctx = *ctx_ptr;
+  int acc = 0;
+
+  *ctx_ptr = NULL;
+  if (ctx->textview != NULL) {
+    acc = calc_acc_err(acc, (int)cmn_textview_destroy(&ctx->textview));
+  }
+  if (ctx->button != NULL) {
+    acc = calc_acc_err(acc, (int)cmn_button_destroy(&ctx->button));
+  }
+  if (ctx->label != NULL) {
+    acc = calc_acc_err(acc, (int)cmn_label_destroy(&ctx->label));
+  }
+  if (ctx->flex != NULL) {
+    acc = calc_acc_err(acc, (int)cmn_flex_destroy(&ctx->flex));
+  }
+  if (ctx->window != NULL) {
+    acc = calc_acc_err(acc, (int)cmn_window_destroy(&ctx->window));
+  }
+  if (ctx->app != NULL) {
+    acc = calc_acc_err(acc, (int)cmn_app_destroy(&ctx->app));
+  }
+  acc = calc_acc_err(acc, (int)cmn_free((void **)&ctx));
+  return (cmn_error_e)acc;
+}
+
+/**
  * @brief Initializes the hello world application.
  * @param out_app Pointer to receive the initialized app context.
  * @return CMN_SUCCESS on success, error code otherwise.
@@ -42,7 +82,6 @@ cmn_error_e hello_world_app_init(hello_world_app_t **out_app) {
   cmn_rect_t tv_bounds = {0, 0, 400, 140};
   cmn_flex_item_style_t tv_style;
   cmn_error_e rc;
-  cmn_error_e clean_rc;
 
   if (out_app == NULL) {
     return CMN_ERR_INVAL;
@@ -63,111 +102,109 @@ cmn_error_e hello_world_app_init(hello_world_app_t **out_app) {
     goto cleanup;
   }
   rc = cmn_window_set_title(ctx->window, "Hello World");
-
-  if (rc == CMN_SUCCESS) {
-    rc = cmn_flex_create(&ctx->flex);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
+
+  rc = cmn_flex_create(&ctx->flex);
   if (rc != CMN_SUCCESS) {
     goto cleanup;
   }
   rc = cmn_flex_set_direction(ctx->flex, CMN_FLEX_COLUMN);
-  if (rc == CMN_SUCCESS) {
-    rc = cmn_flex_set_gap(ctx->flex, 12, 12);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
-  if (rc == CMN_SUCCESS) {
-    rc = cmn_flex_set_padding(ctx->flex, pad);
+  rc = cmn_flex_set_gap(ctx->flex, 12, 12);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
-  if (rc == CMN_SUCCESS) {
-    rc = cmn_flex_add_breakpoint(ctx->flex, 360, CMN_FLEX_COLUMN,
-                                 CMN_FLEX_NOWRAP);
+  rc = cmn_flex_set_padding(ctx->flex, pad);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
+  rc =
+      cmn_flex_add_breakpoint(ctx->flex, 360, CMN_FLEX_COLUMN, CMN_FLEX_NOWRAP);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
 
-  if (rc == CMN_SUCCESS) {
-    rc = cmn_label_create(&ctx->label);
-  }
+  rc = cmn_label_create(&ctx->label);
   if (rc != CMN_SUCCESS) {
     goto cleanup;
   }
   rc = cmn_label_set_text(ctx->label, "Hello!, I'm a label");
-  if (rc == CMN_SUCCESS) {
-    rc = cmn_widget_set_bounds(ctx->label, lbl_bounds);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
+  rc = cmn_widget_set_bounds(ctx->label, lbl_bounds);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
 
-  if (rc == CMN_SUCCESS) {
-    rc = cmn_button_create(&ctx->button);
-  }
+  rc = cmn_button_create(&ctx->button);
   if (rc != CMN_SUCCESS) {
     goto cleanup;
   }
   rc = cmn_button_set_text(ctx->button, "Click Me!");
-  if (rc == CMN_SUCCESS) {
-    rc = cmn_button_set_on_click(ctx->button, handle_button_click, ctx);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
-  if (rc == CMN_SUCCESS) {
-    rc = cmn_widget_set_bounds(ctx->button, btn_bounds);
+  rc = cmn_button_set_on_click(ctx->button, handle_button_click, ctx);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
+  rc = cmn_widget_set_bounds(ctx->button, btn_bounds);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
 
-  if (rc == CMN_SUCCESS) {
-    rc = cmn_textview_create(&ctx->textview);
-  }
+  rc = cmn_textview_create(&ctx->textview);
   if (rc != CMN_SUCCESS) {
     goto cleanup;
   }
   rc = cmn_widget_set_bounds(ctx->textview, tv_bounds);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
-  if (rc == CMN_SUCCESS) {
-    rc = cmn_flex_add_child(ctx->flex, ctx->label, NULL);
+  rc = cmn_flex_add_child(ctx->flex, ctx->label, NULL);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
-  if (rc == CMN_SUCCESS) {
-    rc = cmn_flex_add_child(ctx->flex, ctx->button, NULL);
+  rc = cmn_flex_add_child(ctx->flex, ctx->button, NULL);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
-  if (rc == CMN_SUCCESS) {
-    rc = cmn_flex_item_style_init(&tv_style);
+  rc = cmn_flex_item_style_init(&tv_style);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
   tv_style.flex_grow = 1.0f;
   tv_style.flex_basis = 140;
   tv_style.min_height = 80;
-  if (rc == CMN_SUCCESS) {
-    rc = cmn_flex_add_child(ctx->flex, ctx->textview, &tv_style);
+  rc = cmn_flex_add_child(ctx->flex, ctx->textview, &tv_style);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
-  if (rc == CMN_SUCCESS) {
-    rc = cmn_window_set_layout(ctx->window, ctx->flex);
+  rc = cmn_window_set_layout(ctx->window, ctx->flex);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
-  if (rc == CMN_SUCCESS) {
-    rc = cmn_window_set_size(ctx->window, 480, 360);
+  rc = cmn_window_set_size(ctx->window, 480, 360);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
-  if (rc == CMN_SUCCESS) {
-    rc = cmn_window_show(ctx->window);
+  rc = cmn_window_show(ctx->window);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
 
   *out_app = ctx;
-  return rc;
+  return CMN_SUCCESS;
 
 cleanup:
-  if (ctx->button != NULL) {
-    clean_rc = cmn_button_destroy(&ctx->button);
-    rc = (rc != CMN_SUCCESS) ? rc : clean_rc;
-  }
-  if (ctx->label != NULL) {
-    clean_rc = cmn_label_destroy(&ctx->label);
-    rc = (rc != CMN_SUCCESS) ? rc : clean_rc;
-  }
-  if (ctx->flex != NULL) {
-    clean_rc = cmn_flex_destroy(&ctx->flex);
-    rc = (rc != CMN_SUCCESS) ? rc : clean_rc;
-  }
-  if (ctx->window != NULL) {
-    clean_rc = cmn_window_destroy(&ctx->window);
-    rc = (rc != CMN_SUCCESS) ? rc : clean_rc;
-  }
-  if (ctx->app != NULL) {
-    clean_rc = cmn_app_destroy(&ctx->app);
-    rc = (rc != CMN_SUCCESS) ? rc : clean_rc;
-  }
-  clean_rc = cmn_free((void **)&ctx);
-  rc = (rc != CMN_SUCCESS) ? rc : clean_rc;
   *out_app = NULL;
-  return rc;
+  return cmn_error_combine(rc, hello_world_ctx_free(&ctx));
 }
 
 /**
@@ -188,42 +225,8 @@ cmn_error_e hello_world_app_run(hello_world_app_t *app) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e hello_world_app_destroy(hello_world_app_t **app) {
-  hello_world_app_t *ctx;
-  cmn_error_e rc = CMN_SUCCESS;
-  cmn_error_e clean_rc;
-
   if (app == NULL || *app == NULL) {
     return CMN_ERR_INVAL;
   }
-
-  ctx = *app;
-
-  if (ctx->textview != NULL) {
-    rc = cmn_textview_destroy(&ctx->textview);
-  }
-  if (ctx->button != NULL) {
-    clean_rc = cmn_button_destroy(&ctx->button);
-    rc = (rc != CMN_SUCCESS) ? rc : clean_rc;
-  }
-  if (ctx->label != NULL) {
-    clean_rc = cmn_label_destroy(&ctx->label);
-    rc = (rc != CMN_SUCCESS) ? rc : clean_rc;
-  }
-  if (ctx->flex != NULL) {
-    clean_rc = cmn_flex_destroy(&ctx->flex);
-    rc = (rc != CMN_SUCCESS) ? rc : clean_rc;
-  }
-  if (ctx->window != NULL) {
-    clean_rc = cmn_window_destroy(&ctx->window);
-    rc = (rc != CMN_SUCCESS) ? rc : clean_rc;
-  }
-  if (ctx->app != NULL) {
-    clean_rc = cmn_app_destroy(&ctx->app);
-    rc = (rc != CMN_SUCCESS) ? rc : clean_rc;
-  }
-
-  clean_rc = cmn_free((void **)&ctx);
-  rc = (rc != CMN_SUCCESS) ? rc : clean_rc;
-  *app = NULL;
-  return rc;
+  return hello_world_ctx_free(app);
 }

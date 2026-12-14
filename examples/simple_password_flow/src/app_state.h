@@ -1,14 +1,14 @@
 #ifndef APP_STATE_H
 #define APP_STATE_H
 
-#ifdef __cplusplus
-extern "C" {
-#endif /* __cplusplus */
-
 /* clang-format off */
 #include <cmn/error.h>
 #include <cmn/router.h>
 /* clang-format on */
+
+#ifdef __cplusplus
+extern "C" {
+#endif /* __cplusplus */
 
 /**
  * @file app_state.h

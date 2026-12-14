@@ -1,6 +1,7 @@
 /* clang-format off */
 #include "cmn_macos_internal.h"
 #include "handle_map.h"
+#include "cmn/automation.h"
 #include "cmn/memory.h"
 #include "cmn/string_safe.h"
 #include <ApplicationServices/ApplicationServices.h>

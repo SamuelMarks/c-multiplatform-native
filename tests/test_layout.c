@@ -1,21 +1,19 @@
 /* clang-format off */
+#include <stddef.h>
 #include "greatest.h"
 #include "../src/cmn_internal.h"
+#include "cmn/a11y_i18n.h"
 #include "cmn/app.h"
 #include "cmn/layout.h"
 #include "cmn/memory.h"
 #include "cmn/widget.h"
-#include <stddef.h>
 /* clang-format on */
 
 /**
  * @file test_layout.c
  * @brief Unit tests for the responsive layout system (Flexbox, Grid,
- * Breakpoints, and Window Resize reflow).
+ * Breakpoints, RTL Mirroring, and Window Resize reflow).
  */
-
-/** @brief External test helper `cmn_mock_alloc_set`. */
-extern cmn_error_e cmn_mock_alloc_set(int fail, int count);
 
 /**
  * @brief Tests Flexbox lifecycle, getters/setters, upcasting, and polymorphic
@@ -1002,6 +1000,11 @@ TEST test_responsive_window_resize(void) {
   r_card1.height = -1;
   ASSERT_EQ(CMN_ERR_INVAL, cmn_widget_set_bounds(card1, r_card1));
 
+  /* Resize window without on_resize or layout_root */
+  ASSERT_EQ(CMN_SUCCESS, cmn_window_set_on_resize(win, NULL, NULL));
+  ((cmn_widget_header_t *)win)->layout_root = NULL;
+  ASSERT_EQ(CMN_SUCCESS, cmn_window_set_size(win, 400, 300));
+
   ASSERT_EQ(CMN_SUCCESS, cmn_button_destroy(&sidebar_btn));
   ASSERT_EQ(CMN_SUCCESS, cmn_button_destroy(&card1));
   ASSERT_EQ(CMN_SUCCESS, cmn_button_destroy(&card2));
@@ -1010,6 +1013,230 @@ TEST test_responsive_window_resize(void) {
   ASSERT_EQ(CMN_SUCCESS, cmn_flex_destroy(&root_flex));
   ASSERT_EQ(CMN_SUCCESS, cmn_window_destroy(&win));
   ASSERT_EQ(CMN_SUCCESS, cmn_app_destroy(&app));
+  PASS();
+}
+
+/**
+ * @brief Tests RTL horizontal mirroring, reactive `cmn_layout_bind_i18n_rtl`
+ * on Flex and Grid containers, OOM fault injection, and child layout error
+ * percolation.
+ * @return Greatest test result code.
+ */
+TEST test_layout_rtl_and_percolation(void) {
+  cmn_flex_t *flex = NULL;
+  cmn_grid_t *grid = NULL;
+  cmn_button_t *b1 = NULL;
+  cmn_button_t *b2 = NULL;
+  cmn_button_t *g1 = NULL;
+  cmn_button_t *g2 = NULL;
+  cmn_grid_track_t cols[2];
+  cmn_layout_rtl_binding_t *flex_bind = NULL;
+  cmn_layout_rtl_binding_t *grid_bind = NULL;
+  cmn_bool_t rtl_flag = CMN_TRUE;
+  cmn_rect_t r1;
+  cmn_rect_t r2;
+  uint32_t saved_magic;
+  int i;
+
+  ASSERT_EQ(CMN_SUCCESS, cmn_flex_create(&flex));
+  ASSERT_EQ(CMN_SUCCESS, cmn_grid_create(&grid));
+  ASSERT_EQ(CMN_SUCCESS, cmn_button_create(&b1));
+  ASSERT_EQ(CMN_SUCCESS, cmn_button_create(&b2));
+  ASSERT_EQ(CMN_SUCCESS, cmn_button_create(&g1));
+  ASSERT_EQ(CMN_SUCCESS, cmn_button_create(&g2));
+
+  /* Validation on cmn_layout_set_rtl / get_rtl / bind_i18n_rtl / destroy */
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_layout_set_rtl(NULL, CMN_TRUE));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_layout_set_rtl(b1, CMN_TRUE));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_layout_get_rtl(flex, NULL));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_layout_get_rtl(NULL, &rtl_flag));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_layout_get_rtl(b1, &rtl_flag));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_layout_bind_i18n_rtl(flex, NULL));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_layout_bind_i18n_rtl(NULL, &flex_bind));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_layout_bind_i18n_rtl(b1, &flex_bind));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_layout_rtl_binding_destroy(NULL));
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_layout_rtl_binding_destroy(&flex_bind));
+
+  /* Explicit set_rtl / get_rtl on Flex and Grid */
+  ASSERT_EQ(CMN_SUCCESS, cmn_layout_get_rtl(flex, &rtl_flag));
+  ASSERT_EQ(CMN_FALSE, rtl_flag);
+  ASSERT_EQ(CMN_SUCCESS, cmn_layout_set_rtl(flex, CMN_TRUE));
+  ASSERT_EQ(CMN_SUCCESS, cmn_layout_get_rtl(flex, &rtl_flag));
+  ASSERT_EQ(CMN_TRUE, rtl_flag);
+  ASSERT_EQ(CMN_SUCCESS, cmn_layout_set_rtl(flex, CMN_FALSE));
+
+  ASSERT_EQ(CMN_SUCCESS, cmn_layout_get_rtl(grid, &rtl_flag));
+  ASSERT_EQ(CMN_FALSE, rtl_flag);
+  ASSERT_EQ(CMN_SUCCESS, cmn_layout_set_rtl(grid, CMN_TRUE));
+  ASSERT_EQ(CMN_SUCCESS, cmn_layout_get_rtl(grid, &rtl_flag));
+  ASSERT_EQ(CMN_TRUE, rtl_flag);
+  ASSERT_EQ(CMN_SUCCESS, cmn_layout_set_rtl(grid, CMN_FALSE));
+
+  /* Setup Flex and 2-column Grid */
+  ASSERT_EQ(CMN_SUCCESS, cmn_flex_add_child(flex, b1, NULL));
+  ASSERT_EQ(CMN_SUCCESS, cmn_flex_add_child(flex, b2, NULL));
+  ASSERT_EQ(CMN_SUCCESS, cmn_flex_compute_layout(flex, 400, 100));
+
+  cols[0].unit = CMN_GRID_UNIT_PX;
+  cols[0].value = 100.0f;
+  cols[0].min_px = 0;
+  cols[0].max_px = 0;
+  cols[1].unit = CMN_GRID_UNIT_PX;
+  cols[1].value = 150.0f;
+  cols[1].min_px = 0;
+  cols[1].max_px = 0;
+  ASSERT_EQ(CMN_SUCCESS, cmn_grid_set_columns(grid, cols, 2u));
+  ASSERT_EQ(CMN_SUCCESS, cmn_grid_set_gap(grid, 0, 10));
+  ASSERT_EQ(CMN_SUCCESS, cmn_grid_add_child(grid, g1, NULL));
+  ASSERT_EQ(CMN_SUCCESS, cmn_grid_add_child(grid, g2, NULL));
+  ASSERT_EQ(CMN_SUCCESS, cmn_grid_compute_layout(grid, 400, 100));
+
+  /* OOM on lazy i18n singleton inside cmn_layout_bind_i18n_rtl */
+  ASSERT_EQ(CMN_SUCCESS, cmn_i18n_reset());
+  ASSERT_EQ(CMN_SUCCESS, cmn_mock_alloc_set(1, 0));
+  ASSERT_EQ(CMN_ERR_NOMEM, cmn_layout_bind_i18n_rtl(flex, &flex_bind));
+  ASSERT_EQ(CMN_SUCCESS, cmn_mock_alloc_set(0, 0));
+
+  /* OOM sweep across binding allocation, effect creation, and signal read */
+  ASSERT_EQ(CMN_SUCCESS, cmn_i18n_init("en-US", "{}"));
+  for (i = 0; i < 12; ++i) {
+    cmn_error_e oom_rc;
+    ASSERT_EQ(CMN_SUCCESS, cmn_mock_alloc_set(1, i));
+    oom_rc = cmn_layout_bind_i18n_rtl(flex, &flex_bind);
+    ASSERT_EQ(CMN_SUCCESS, cmn_mock_alloc_set(0, 0));
+    if (oom_rc == CMN_SUCCESS) {
+      ASSERT_EQ(CMN_SUCCESS, cmn_layout_rtl_binding_destroy(&flex_bind));
+      break;
+    }
+    ASSERT_EQ(CMN_ERR_NOMEM, oom_rc);
+  }
+
+  /* Bind both Flex and Grid reactively to i18n RTL signal */
+  ASSERT_EQ(CMN_SUCCESS, cmn_layout_bind_i18n_rtl(flex, &flex_bind));
+  ASSERT_EQ(CMN_SUCCESS, cmn_layout_bind_i18n_rtl(grid, &grid_bind));
+
+  ASSERT_EQ(CMN_SUCCESS, cmn_grid_get_child_rect(grid, g1, &r1));
+  ASSERT_EQ(CMN_SUCCESS, cmn_grid_get_child_rect(grid, g2, &r2));
+  ASSERT_EQ(0, r1.x);
+  ASSERT_EQ(110, r2.x);
+
+  /* Switch locale to RTL -> Grid columns mirror horizontally */
+  ASSERT_EQ(CMN_SUCCESS, cmn_i18n_set_locale("he-IL"));
+  ASSERT_EQ(CMN_SUCCESS, cmn_grid_get_child_rect(grid, g1, &r1));
+  ASSERT_EQ(CMN_SUCCESS, cmn_grid_get_child_rect(grid, g2, &r2));
+  ASSERT_EQ(300, r1.x);
+  ASSERT_EQ(140, r2.x);
+
+  /* Switch back to LTR */
+  ASSERT_EQ(CMN_SUCCESS, cmn_i18n_set_locale("en-US"));
+  ASSERT_EQ(CMN_SUCCESS, cmn_grid_get_child_rect(grid, g1, &r1));
+  ASSERT_EQ(0, r1.x);
+
+  ASSERT_EQ(CMN_SUCCESS, cmn_layout_rtl_binding_destroy(&grid_bind));
+  ASSERT_EQ(CMN_SUCCESS, cmn_layout_rtl_binding_destroy(&flex_bind));
+
+  /* Child layout error percolation when a child handle is invalidated */
+  saved_magic = ((cmn_widget_header_t *)b1)->magic;
+  ((cmn_widget_header_t *)b1)->magic = 0u;
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_flex_compute_layout(flex, 400, 100));
+  ((cmn_widget_header_t *)b1)->magic = saved_magic;
+
+  saved_magic = ((cmn_widget_header_t *)g1)->magic;
+  ((cmn_widget_header_t *)g1)->magic = 0u;
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_grid_compute_layout(grid, 400, 100));
+  ((cmn_widget_header_t *)g1)->magic = saved_magic;
+
+  /* Additional flex/grid branch edge cases (ascending breakpoints, column grow,
+   * zero shrink deficit, single-item space-between, wrap-reverse tight cross,
+   * 0fr & minmax track bounds, partial auto-placement, AUTO/FLEX_START
+   * alignment, window NULL args) */
+  {
+    cmn_flex_t *fx = NULL;
+    cmn_grid_t *gr = NULL;
+    cmn_button_t *x1 = NULL;
+    cmn_flex_item_style_t fs;
+    cmn_grid_item_style_t gs;
+    cmn_grid_track_t tr[3];
+    cmn_app_t *app = NULL;
+    cmn_window_t *win = NULL;
+    int out_w = 0;
+
+    ASSERT_EQ(CMN_SUCCESS, cmn_flex_create(&fx));
+    ASSERT_EQ(CMN_SUCCESS, cmn_button_create(&x1));
+    ASSERT_EQ(CMN_SUCCESS, cmn_flex_item_style_init(&fs));
+    fs.flex_basis = 100;
+    fs.min_width = 20;
+    fs.min_height = 10;
+    fs.flex_grow = 1.0f;
+    fs.flex_shrink = 0.0f;
+    ASSERT_EQ(CMN_SUCCESS, cmn_flex_add_child(fx, x1, &fs));
+
+    /* Ascending breakpoints so second breakpoint is wider than best_bp_width */
+    ASSERT_EQ(CMN_SUCCESS, cmn_flex_add_breakpoint(fx, 300, CMN_FLEX_COLUMN,
+                                                   CMN_FLEX_WRAP_REVERSE));
+    ASSERT_EQ(CMN_SUCCESS,
+              cmn_flex_add_breakpoint(fx, 600, CMN_FLEX_ROW, CMN_FLEX_NOWRAP));
+    ASSERT_EQ(CMN_SUCCESS,
+              cmn_flex_set_justify_content(fx, CMN_JUSTIFY_SPACE_BETWEEN));
+    /* Column flex_grow (width 200 <= 300 -> COLUMN + WRAP_REVERSE) */
+    ASSERT_EQ(CMN_SUCCESS, cmn_flex_compute_layout(fx, 200, 300));
+    /* Tight cross axis on WRAP_REVERSE + deficit with total_shrink == 0 */
+    ASSERT_EQ(CMN_SUCCESS, cmn_flex_compute_layout(fx, 10, 10));
+
+    /* Grid: 0.0f FR track, MINMAX with max_px == 0, MINMAX within max_px,
+     * ascending breakpoints, 0 row_span/col_span, partial row_start>=0
+     * col_start==-1, AUTO & FLEX_START justify_self/align_self */
+    ASSERT_EQ(CMN_SUCCESS, cmn_grid_create(&gr));
+    tr[0].unit = CMN_GRID_UNIT_FR;
+    tr[0].value = 0.0f;
+    tr[0].min_px = 0;
+    tr[0].max_px = 0;
+    tr[1].unit = CMN_GRID_UNIT_MINMAX;
+    tr[1].value = 0.0f;
+    tr[1].min_px = 0;
+    tr[1].max_px = 0;
+    tr[2].unit = CMN_GRID_UNIT_MINMAX;
+    tr[2].value = 0.0f;
+    tr[2].min_px = 10;
+    tr[2].max_px = 500;
+    ASSERT_EQ(CMN_SUCCESS, cmn_grid_set_columns(gr, tr, 3u));
+
+    ASSERT_EQ(CMN_SUCCESS, cmn_grid_item_style_init(&gs));
+    gs.row_start = 0;
+    gs.col_start = -1;
+    gs.row_span = 0;
+    gs.col_span = 0;
+    gs.justify_self = CMN_ALIGN_AUTO;
+    gs.align_self = CMN_ALIGN_AUTO;
+    ASSERT_EQ(CMN_SUCCESS, cmn_grid_add_child(gr, x1, &gs));
+    ASSERT_EQ(CMN_SUCCESS, cmn_grid_compute_layout(gr, 300, 120));
+
+    gs.justify_self = CMN_ALIGN_FLEX_START;
+    gs.align_self = CMN_ALIGN_FLEX_START;
+    ASSERT_EQ(CMN_SUCCESS, cmn_grid_set_child_style(gr, x1, &gs));
+    ASSERT_EQ(CMN_SUCCESS, cmn_grid_add_breakpoint(gr, 200, 1u));
+    ASSERT_EQ(CMN_SUCCESS, cmn_grid_add_breakpoint(gr, 500, 2u));
+    ASSERT_EQ(CMN_SUCCESS, cmn_grid_add_breakpoint(gr, 180, 1u));
+    ASSERT_EQ(CMN_SUCCESS, cmn_grid_compute_layout(gr, 150, 120));
+
+    ASSERT_EQ(CMN_SUCCESS, cmn_app_create(&app));
+    ASSERT_EQ(CMN_SUCCESS, cmn_window_create(app, &win));
+    ASSERT_EQ(CMN_ERR_INVAL, cmn_window_set_layout(win, NULL));
+    ASSERT_EQ(CMN_ERR_INVAL, cmn_window_get_size(win, &out_w, NULL));
+
+    ASSERT_EQ(CMN_SUCCESS, cmn_window_destroy(&win));
+    ASSERT_EQ(CMN_SUCCESS, cmn_app_destroy(&app));
+    ASSERT_EQ(CMN_SUCCESS, cmn_button_destroy(&x1));
+    ASSERT_EQ(CMN_SUCCESS, cmn_grid_destroy(&gr));
+    ASSERT_EQ(CMN_SUCCESS, cmn_flex_destroy(&fx));
+  }
+
+  ASSERT_EQ(CMN_SUCCESS, cmn_button_destroy(&g2));
+  ASSERT_EQ(CMN_SUCCESS, cmn_button_destroy(&g1));
+  ASSERT_EQ(CMN_SUCCESS, cmn_button_destroy(&b2));
+  ASSERT_EQ(CMN_SUCCESS, cmn_button_destroy(&b1));
+  ASSERT_EQ(CMN_SUCCESS, cmn_grid_destroy(&grid));
+  ASSERT_EQ(CMN_SUCCESS, cmn_flex_destroy(&flex));
   PASS();
 }
 
@@ -1023,4 +1250,5 @@ SUITE(layout_suite) {
   RUN_TEST(test_grid_layout_engine);
   RUN_TEST(test_grid_validation_and_limits);
   RUN_TEST(test_responsive_window_resize);
+  RUN_TEST(test_layout_rtl_and_percolation);
 }

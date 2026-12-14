@@ -1,16 +1,16 @@
 #ifndef CMN_WIN32_INTERNAL_H
 #define CMN_WIN32_INTERNAL_H
 
-#ifdef __cplusplus
-extern "C" {
-#endif /* __cplusplus */
-
 /* clang-format off */
 #include "cmn_internal.h"
 #include "cmn/app.h"
 #include "cmn/widget.h"
 #include <winsock2.h>
 /* clang-format on */
+
+#ifdef __cplusplus
+extern "C" {
+#endif /* __cplusplus */
 
 /**
  * @file cmn_win32_internal.h

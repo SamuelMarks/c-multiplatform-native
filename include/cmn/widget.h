@@ -1,15 +1,15 @@
 #ifndef CMN_WIDGET_H
 #define CMN_WIDGET_H
 
-#ifdef __cplusplus
-extern "C" {
-#endif /* __cplusplus */
-
 /* clang-format off */
 #include "cmn/error.h"
 #include "cmn/types.h"
 #include "cmn/layout.h"
 /* clang-format on */
+
+#ifdef __cplusplus
+extern "C" {
+#endif /* __cplusplus */
 
 /**
  * @file widget.h

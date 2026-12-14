@@ -1,9 +1,12 @@
 /* clang-format off */
-#include "cmn_internal.h"
-#include "cmn/layout.h"
-#include "cmn/widget.h"
-#include "cmn/memory.h"
 #include <stddef.h>
+#include <string.h>
+#include "cmn_internal.h"
+#include "cmn/a11y_i18n.h"
+#include "cmn/layout.h"
+#include "cmn/memory.h"
+#include "cmn/widget.h"
+#include "cfc/signals.h"
 /* clang-format on */
 
 /**
@@ -31,15 +34,35 @@ static cmn_error_e destroy_grid_adapter(void **ptr) {
 }
 
 /**
- * @brief Clamps a value to `[min_val, max_val]` when constraints are active.
+ * @brief Validates that `ptr` is an initialized widget of kind `expected`.
+ * @param ptr Pointer to inspect.
+ * @param expected Required `cmn_widget_kind_e`.
+ * @return CMN_SUCCESS if valid and matching, CMN_ERR_INVAL otherwise.
+ */
+static CMN_NO_DISCARD cmn_error_e cmn_require_kind(const void *ptr,
+                                                   cmn_widget_kind_e expected) {
+  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
+  cmn_error_e rc;
+
+  rc = cmn_widget_get_kind(ptr, &kind);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (kind != expected) {
+    return CMN_ERR_INVAL;
+  }
+  return CMN_SUCCESS;
+}
+
+/**
+ * @brief Clamps an integer pixel dimension to `[min_val, max_val]` when
+ * constraints are active (`> 0`) and floors at `0`.
  * @param val Input value in pixels.
  * @param min_val Minimum bound (`> 0` to apply).
  * @param max_val Maximum bound (`> 0` to apply).
- * @param out_clamped Output pointer receiving the clamped value.
- * @return CMN_SUCCESS on success.
+ * @return Clamped non-negative pixel value.
  */
-static cmn_error_e clamp_dimension(int val, int min_val, int max_val,
-                                   int *out_clamped) {
+static int calc_clamp_dimension(int val, int min_val, int max_val) {
   int res = val;
   if (min_val > 0 && res < min_val) {
     res = min_val;
@@ -50,8 +73,35 @@ static cmn_error_e clamp_dimension(int val, int min_val, int max_val,
   if (res < 0) {
     res = 0;
   }
-  *out_clamped = res;
-  return CMN_SUCCESS;
+  return res;
+}
+
+/**
+ * @brief Runs `cmn_flex_compute_layout` after `cmn_widget_set_bounds` has
+ * completed at a C89 sequence point.
+ * @param bounds_rc Status from `cmn_widget_set_bounds`.
+ * @param flex Target flex container.
+ * @param w Computed width.
+ * @param h Computed height.
+ * @return Combined layout status.
+ */
+static cmn_error_e compute_flex_after_bounds(cmn_error_e bounds_rc,
+                                             cmn_flex_t *flex, int w, int h) {
+  return cmn_error_combine(bounds_rc, cmn_flex_compute_layout(flex, w, h));
+}
+
+/**
+ * @brief Runs `cmn_grid_compute_layout` after `cmn_widget_set_bounds` has
+ * completed at a C89 sequence point.
+ * @param bounds_rc Status from `cmn_widget_set_bounds`.
+ * @param grid Target grid container.
+ * @param w Computed width.
+ * @param h Computed height.
+ * @return Combined layout status.
+ */
+static cmn_error_e compute_grid_after_bounds(cmn_error_e bounds_rc,
+                                             cmn_grid_t *grid, int w, int h) {
+  return cmn_error_combine(bounds_rc, cmn_grid_compute_layout(grid, w, h));
 }
 
 /**
@@ -63,22 +113,19 @@ static cmn_error_e clamp_dimension(int val, int min_val, int max_val,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 static cmn_error_e apply_child_layout(void *child, cmn_rect_t rect) {
-  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
-  cmn_error_e rc;
-  cmn_error_e kind_rc;
-  rc = cmn_widget_set_bounds(child, rect);
-  kind_rc = cmn_widget_get_kind(child, &kind);
-  rc = (rc != CMN_SUCCESS) ? rc : kind_rc;
-  if (kind == CMN_WIDGET_KIND_FLEX) {
-    cmn_error_e flex_rc =
-        cmn_flex_compute_layout((cmn_flex_t *)child, rect.width, rect.height);
-    rc = (rc != CMN_SUCCESS) ? rc : flex_rc;
-  } else if (kind == CMN_WIDGET_KIND_GRID) {
-    cmn_error_e grid_rc =
-        cmn_grid_compute_layout((cmn_grid_t *)child, rect.width, rect.height);
-    rc = (rc != CMN_SUCCESS) ? rc : grid_rc;
+  cmn_widget_header_t *hdr = (cmn_widget_header_t *)child;
+
+  if (hdr->kind == CMN_WIDGET_KIND_FLEX) {
+    return compute_flex_after_bounds(cmn_widget_set_bounds(child, rect),
+                                     (cmn_flex_t *)child, rect.width,
+                                     rect.height);
   }
-  return rc;
+  if (hdr->kind == CMN_WIDGET_KIND_GRID) {
+    return compute_grid_after_bounds(cmn_widget_set_bounds(child, rect),
+                                     (cmn_grid_t *)child, rect.width,
+                                     rect.height);
+  }
+  return cmn_widget_set_bounds(child, rect);
 }
 
 /* --- Flexbox Implementation --- */
@@ -123,8 +170,6 @@ cmn_error_e cmn_flex_create(cmn_flex_t **out_flex) {
   if (rc != CMN_SUCCESS) {
     return rc;
   }
-  rc = cmn_widget_header_init(&flex->base, CMN_WIDGET_KIND_FLEX,
-                              destroy_flex_adapter);
   flex->direction = CMN_FLEX_ROW;
   flex->active_dir = CMN_FLEX_ROW;
   flex->wrap = CMN_FLEX_NOWRAP;
@@ -132,7 +177,8 @@ cmn_error_e cmn_flex_create(cmn_flex_t **out_flex) {
   flex->justify = CMN_JUSTIFY_FLEX_START;
   flex->align_items = CMN_ALIGN_STRETCH;
   *out_flex = flex;
-  return rc;
+  return cmn_widget_header_init(&flex->base, CMN_WIDGET_KIND_FLEX,
+                                destroy_flex_adapter);
 }
 
 /**
@@ -141,13 +187,13 @@ cmn_error_e cmn_flex_create(cmn_flex_t **out_flex) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_flex_destroy(cmn_flex_t **flex) {
-  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
+  cmn_error_e rc;
   if (flex == NULL || *flex == NULL) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(*flex, &kind) != CMN_SUCCESS ||
-      kind != CMN_WIDGET_KIND_FLEX) {
-    return CMN_ERR_INVAL;
+  rc = cmn_require_kind(*flex, CMN_WIDGET_KIND_FLEX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   return cmn_free((void **)flex);
 }
@@ -160,14 +206,13 @@ cmn_error_e cmn_flex_destroy(cmn_flex_t **flex) {
  */
 cmn_error_e cmn_flex_set_direction(cmn_flex_t *flex,
                                    cmn_flex_direction_e direction) {
-  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
-  if (flex == NULL || direction < CMN_FLEX_ROW ||
-      direction > CMN_FLEX_COLUMN_REVERSE) {
+  cmn_error_e rc;
+  if ((unsigned int)direction > (unsigned int)CMN_FLEX_COLUMN_REVERSE) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(flex, &kind) != CMN_SUCCESS ||
-      kind != CMN_WIDGET_KIND_FLEX) {
-    return CMN_ERR_INVAL;
+  rc = cmn_require_kind(flex, CMN_WIDGET_KIND_FLEX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   flex->direction = direction;
   flex->active_dir = direction;
@@ -183,13 +228,13 @@ cmn_error_e cmn_flex_set_direction(cmn_flex_t *flex,
  */
 cmn_error_e cmn_flex_get_direction(const cmn_flex_t *flex,
                                    cmn_flex_direction_e *out_direction) {
-  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
-  if (flex == NULL || out_direction == NULL) {
+  cmn_error_e rc;
+  if (out_direction == NULL) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(flex, &kind) != CMN_SUCCESS ||
-      kind != CMN_WIDGET_KIND_FLEX) {
-    return CMN_ERR_INVAL;
+  rc = cmn_require_kind(flex, CMN_WIDGET_KIND_FLEX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   *out_direction = flex->active_dir;
   return CMN_SUCCESS;
@@ -202,13 +247,13 @@ cmn_error_e cmn_flex_get_direction(const cmn_flex_t *flex,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_flex_set_wrap(cmn_flex_t *flex, cmn_flex_wrap_e wrap) {
-  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
-  if (flex == NULL || wrap < CMN_FLEX_NOWRAP || wrap > CMN_FLEX_WRAP_REVERSE) {
+  cmn_error_e rc;
+  if ((unsigned int)wrap > (unsigned int)CMN_FLEX_WRAP_REVERSE) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(flex, &kind) != CMN_SUCCESS ||
-      kind != CMN_WIDGET_KIND_FLEX) {
-    return CMN_ERR_INVAL;
+  rc = cmn_require_kind(flex, CMN_WIDGET_KIND_FLEX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   flex->wrap = wrap;
   flex->active_wrap = wrap;
@@ -224,13 +269,13 @@ cmn_error_e cmn_flex_set_wrap(cmn_flex_t *flex, cmn_flex_wrap_e wrap) {
  */
 cmn_error_e cmn_flex_get_wrap(const cmn_flex_t *flex,
                               cmn_flex_wrap_e *out_wrap) {
-  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
-  if (flex == NULL || out_wrap == NULL) {
+  cmn_error_e rc;
+  if (out_wrap == NULL) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(flex, &kind) != CMN_SUCCESS ||
-      kind != CMN_WIDGET_KIND_FLEX) {
-    return CMN_ERR_INVAL;
+  rc = cmn_require_kind(flex, CMN_WIDGET_KIND_FLEX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   *out_wrap = flex->active_wrap;
   return CMN_SUCCESS;
@@ -244,14 +289,13 @@ cmn_error_e cmn_flex_get_wrap(const cmn_flex_t *flex,
  */
 cmn_error_e cmn_flex_set_justify_content(cmn_flex_t *flex,
                                          cmn_justify_content_e justify) {
-  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
-  if (flex == NULL || justify < CMN_JUSTIFY_FLEX_START ||
-      justify > CMN_JUSTIFY_SPACE_EVENLY) {
+  cmn_error_e rc;
+  if ((unsigned int)justify > (unsigned int)CMN_JUSTIFY_SPACE_EVENLY) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(flex, &kind) != CMN_SUCCESS ||
-      kind != CMN_WIDGET_KIND_FLEX) {
-    return CMN_ERR_INVAL;
+  rc = cmn_require_kind(flex, CMN_WIDGET_KIND_FLEX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   flex->justify = justify;
   return CMN_SUCCESS;
@@ -265,13 +309,13 @@ cmn_error_e cmn_flex_set_justify_content(cmn_flex_t *flex,
  */
 cmn_error_e cmn_flex_get_justify_content(const cmn_flex_t *flex,
                                          cmn_justify_content_e *out_justify) {
-  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
-  if (flex == NULL || out_justify == NULL) {
+  cmn_error_e rc;
+  if (out_justify == NULL) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(flex, &kind) != CMN_SUCCESS ||
-      kind != CMN_WIDGET_KIND_FLEX) {
-    return CMN_ERR_INVAL;
+  rc = cmn_require_kind(flex, CMN_WIDGET_KIND_FLEX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   *out_justify = flex->justify;
   return CMN_SUCCESS;
@@ -285,13 +329,13 @@ cmn_error_e cmn_flex_get_justify_content(const cmn_flex_t *flex,
  */
 cmn_error_e cmn_flex_set_align_items(cmn_flex_t *flex,
                                      cmn_align_items_e align) {
-  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
-  if (flex == NULL || align < CMN_ALIGN_STRETCH || align > CMN_ALIGN_CENTER) {
+  cmn_error_e rc;
+  if (align < CMN_ALIGN_STRETCH || align > CMN_ALIGN_CENTER) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(flex, &kind) != CMN_SUCCESS ||
-      kind != CMN_WIDGET_KIND_FLEX) {
-    return CMN_ERR_INVAL;
+  rc = cmn_require_kind(flex, CMN_WIDGET_KIND_FLEX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   flex->align_items = align;
   return CMN_SUCCESS;
@@ -305,13 +349,13 @@ cmn_error_e cmn_flex_set_align_items(cmn_flex_t *flex,
  */
 cmn_error_e cmn_flex_get_align_items(const cmn_flex_t *flex,
                                      cmn_align_items_e *out_align) {
-  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
-  if (flex == NULL || out_align == NULL) {
+  cmn_error_e rc;
+  if (out_align == NULL) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(flex, &kind) != CMN_SUCCESS ||
-      kind != CMN_WIDGET_KIND_FLEX) {
-    return CMN_ERR_INVAL;
+  rc = cmn_require_kind(flex, CMN_WIDGET_KIND_FLEX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   *out_align = flex->align_items;
   return CMN_SUCCESS;
@@ -326,13 +370,13 @@ cmn_error_e cmn_flex_get_align_items(const cmn_flex_t *flex,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_flex_set_gap(cmn_flex_t *flex, int row_gap, int column_gap) {
-  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
-  if (flex == NULL || row_gap < 0 || column_gap < 0) {
+  cmn_error_e rc;
+  if (row_gap < 0 || column_gap < 0) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(flex, &kind) != CMN_SUCCESS ||
-      kind != CMN_WIDGET_KIND_FLEX) {
-    return CMN_ERR_INVAL;
+  rc = cmn_require_kind(flex, CMN_WIDGET_KIND_FLEX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   flex->row_gap = row_gap;
   flex->column_gap = column_gap;
@@ -348,13 +392,13 @@ cmn_error_e cmn_flex_set_gap(cmn_flex_t *flex, int row_gap, int column_gap) {
  */
 cmn_error_e cmn_flex_get_gap(const cmn_flex_t *flex, int *out_row_gap,
                              int *out_column_gap) {
-  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
-  if (flex == NULL || out_row_gap == NULL || out_column_gap == NULL) {
+  cmn_error_e rc;
+  if (out_row_gap == NULL || out_column_gap == NULL) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(flex, &kind) != CMN_SUCCESS ||
-      kind != CMN_WIDGET_KIND_FLEX) {
-    return CMN_ERR_INVAL;
+  rc = cmn_require_kind(flex, CMN_WIDGET_KIND_FLEX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   *out_row_gap = flex->row_gap;
   *out_column_gap = flex->column_gap;
@@ -368,14 +412,14 @@ cmn_error_e cmn_flex_get_gap(const cmn_flex_t *flex, int *out_row_gap,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_flex_set_padding(cmn_flex_t *flex, cmn_edges_t padding) {
-  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
-  if (flex == NULL || padding.top < 0 || padding.right < 0 ||
-      padding.bottom < 0 || padding.left < 0) {
+  cmn_error_e rc;
+  if (padding.top < 0 || padding.right < 0 || padding.bottom < 0 ||
+      padding.left < 0) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(flex, &kind) != CMN_SUCCESS ||
-      kind != CMN_WIDGET_KIND_FLEX) {
-    return CMN_ERR_INVAL;
+  rc = cmn_require_kind(flex, CMN_WIDGET_KIND_FLEX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   flex->padding = padding;
   return CMN_SUCCESS;
@@ -389,13 +433,13 @@ cmn_error_e cmn_flex_set_padding(cmn_flex_t *flex, cmn_edges_t padding) {
  */
 cmn_error_e cmn_flex_get_padding(const cmn_flex_t *flex,
                                  cmn_edges_t *out_padding) {
-  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
-  if (flex == NULL || out_padding == NULL) {
+  cmn_error_e rc;
+  if (out_padding == NULL) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(flex, &kind) != CMN_SUCCESS ||
-      kind != CMN_WIDGET_KIND_FLEX) {
-    return CMN_ERR_INVAL;
+  rc = cmn_require_kind(flex, CMN_WIDGET_KIND_FLEX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   *out_padding = flex->padding;
   return CMN_SUCCESS;
@@ -410,10 +454,9 @@ static cmn_error_e
 validate_flex_item_style(const cmn_flex_item_style_t *style) {
   if (style->flex_grow < 0.0f || style->flex_shrink < 0.0f ||
       style->min_width < 0 || style->min_height < 0 ||
-      style->align_self < CMN_ALIGN_AUTO ||
-      style->align_self > CMN_ALIGN_CENTER || style->margin.top < 0 ||
-      style->margin.right < 0 || style->margin.bottom < 0 ||
-      style->margin.left < 0) {
+      (unsigned int)style->align_self > (unsigned int)CMN_ALIGN_CENTER ||
+      style->margin.top < 0 || style->margin.right < 0 ||
+      style->margin.bottom < 0 || style->margin.left < 0) {
     return CMN_ERR_INVAL;
   }
   return CMN_SUCCESS;
@@ -429,24 +472,26 @@ validate_flex_item_style(const cmn_flex_item_style_t *style) {
  */
 cmn_error_e cmn_flex_add_child(cmn_flex_t *flex, void *child,
                                const cmn_flex_item_style_t *style) {
-  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
   cmn_flex_item_style_t resolved_style;
   cmn_error_e rc;
 
-  if (flex == NULL || child == NULL) {
+  if (child == NULL) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(flex, &kind) != CMN_SUCCESS ||
-      kind != CMN_WIDGET_KIND_FLEX) {
-    return CMN_ERR_INVAL;
-  }
-  rc = cmn_flex_item_style_init(&resolved_style);
-  if (style != NULL && rc == CMN_SUCCESS) {
-    rc = validate_flex_item_style(style);
-    resolved_style = *style;
-  }
+  rc = cmn_require_kind(flex, CMN_WIDGET_KIND_FLEX);
   if (rc != CMN_SUCCESS) {
     return rc;
+  }
+  if (style != NULL) {
+    rc = validate_flex_item_style(style);
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
+    resolved_style = *style;
+  } else {
+    memset(&resolved_style, 0, sizeof(resolved_style));
+    resolved_style.flex_shrink = 1.0f;
+    resolved_style.align_self = CMN_ALIGN_AUTO;
   }
 
   if (flex->child_count >= CMN_LAYOUT_MAX_CHILDREN) {
@@ -460,12 +505,12 @@ cmn_error_e cmn_flex_add_child(cmn_flex_t *flex, void *child,
 
   flex->children[flex->child_count].widget = child;
   flex->children[flex->child_count].style = resolved_style;
-  rc = cmn_widget_get_bounds(child,
-                             &flex->children[flex->child_count].intrinsic_rect);
+  flex->children[flex->child_count].intrinsic_rect =
+      ((const cmn_widget_header_t *)child)->bounds;
   flex->children[flex->child_count].computed_rect =
       flex->children[flex->child_count].intrinsic_rect;
   flex->child_count++;
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -479,17 +524,18 @@ cmn_error_e cmn_flex_add_child(cmn_flex_t *flex, void *child,
  */
 cmn_error_e cmn_flex_set_child_style(cmn_flex_t *flex, const void *child,
                                      const cmn_flex_item_style_t *style) {
-  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
   size_t i;
-  if (flex == NULL || child == NULL || style == NULL) {
+  cmn_error_e rc;
+  if (child == NULL || style == NULL) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(flex, &kind) != CMN_SUCCESS ||
-      kind != CMN_WIDGET_KIND_FLEX) {
-    return CMN_ERR_INVAL;
+  rc = cmn_require_kind(flex, CMN_WIDGET_KIND_FLEX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
-  if (validate_flex_item_style(style) != CMN_SUCCESS) {
-    return CMN_ERR_INVAL;
+  rc = validate_flex_item_style(style);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   for (i = 0; i < flex->child_count; ++i) {
     if (flex->children[i].widget == child) {
@@ -511,14 +557,14 @@ cmn_error_e cmn_flex_set_child_style(cmn_flex_t *flex, const void *child,
  */
 cmn_error_e cmn_flex_get_child_rect(const cmn_flex_t *flex, const void *child,
                                     cmn_rect_t *out_rect) {
-  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
   size_t i;
-  if (flex == NULL || child == NULL || out_rect == NULL) {
+  cmn_error_e rc;
+  if (child == NULL || out_rect == NULL) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(flex, &kind) != CMN_SUCCESS ||
-      kind != CMN_WIDGET_KIND_FLEX) {
-    return CMN_ERR_INVAL;
+  rc = cmn_require_kind(flex, CMN_WIDGET_KIND_FLEX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   for (i = 0; i < flex->child_count; ++i) {
     if (flex->children[i].widget == child) {
@@ -544,15 +590,15 @@ cmn_error_e cmn_flex_get_child_rect(const cmn_flex_t *flex, const void *child,
 cmn_error_e cmn_flex_add_breakpoint(cmn_flex_t *flex, int max_width,
                                     cmn_flex_direction_e direction,
                                     cmn_flex_wrap_e wrap) {
-  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
-  if (flex == NULL || max_width <= 0 || direction < CMN_FLEX_ROW ||
-      direction > CMN_FLEX_COLUMN_REVERSE || wrap < CMN_FLEX_NOWRAP ||
-      wrap > CMN_FLEX_WRAP_REVERSE) {
+  cmn_error_e rc;
+  if (max_width <= 0 ||
+      (unsigned int)direction > (unsigned int)CMN_FLEX_COLUMN_REVERSE ||
+      (unsigned int)wrap > (unsigned int)CMN_FLEX_WRAP_REVERSE) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(flex, &kind) != CMN_SUCCESS ||
-      kind != CMN_WIDGET_KIND_FLEX) {
-    return CMN_ERR_INVAL;
+  rc = cmn_require_kind(flex, CMN_WIDGET_KIND_FLEX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   if (flex->breakpoint_count >= CMN_LAYOUT_MAX_BREAKPOINTS) {
     return CMN_ERR_NOMEM;
@@ -585,7 +631,6 @@ struct cmn_flex_line_s {
  */
 cmn_error_e cmn_flex_compute_layout(cmn_flex_t *flex, int available_width,
                                     int available_height) {
-  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
   cmn_flex_direction_e dir;
   cmn_flex_wrap_e wrap;
   int best_bp_width = 0;
@@ -603,14 +648,14 @@ cmn_error_e cmn_flex_compute_layout(cmn_flex_t *flex, int available_width,
   size_t l;
   int cross_cursor;
   int total_lines_cross = 0;
-  cmn_error_e rc = CMN_SUCCESS;
+  cmn_error_e rc;
 
-  if (flex == NULL || available_width < 0 || available_height < 0) {
+  if (available_width < 0 || available_height < 0) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(flex, &kind) != CMN_SUCCESS ||
-      kind != CMN_WIDGET_KIND_FLEX) {
-    return CMN_ERR_INVAL;
+  rc = cmn_require_kind(flex, CMN_WIDGET_KIND_FLEX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
 
   flex->base.bounds.width = available_width;
@@ -664,15 +709,12 @@ cmn_error_e cmn_flex_compute_layout(cmn_flex_t *flex, int available_width,
     int intrinsic_cross = is_row ? intr->height : intr->width;
     int base_m = (st->flex_basis > 0) ? st->flex_basis : intrinsic_main;
 
-    {
-      cmn_error_e c1_rc = clamp_dimension(
-          base_m, is_row ? st->min_width : st->min_height,
-          is_row ? st->max_width : st->max_height, &item_main[i]);
-      cmn_error_e c2_rc = clamp_dimension(
-          intrinsic_cross, is_row ? st->min_height : st->min_width,
-          is_row ? st->max_height : st->max_width, &item_cross[i]);
-      rc = (c1_rc != CMN_SUCCESS) ? c1_rc : c2_rc;
-    }
+    item_main[i] =
+        calc_clamp_dimension(base_m, is_row ? st->min_width : st->min_height,
+                             is_row ? st->max_width : st->max_height);
+    item_cross[i] = calc_clamp_dimension(
+        intrinsic_cross, is_row ? st->min_height : st->min_width,
+        is_row ? st->max_height : st->max_width);
   }
 
   /* 3. Partition items into flex lines */
@@ -743,9 +785,9 @@ cmn_error_e cmn_flex_compute_layout(cmn_flex_t *flex, int available_width,
                   ? (free_space - distributed)
                   : (int)(((float)free_space * st->flex_grow) / total_grow);
           distributed += share;
-          rc = clamp_dimension(
+          item_main[i] = calc_clamp_dimension(
               item_main[i] + share, is_row ? st->min_width : st->min_height,
-              is_row ? st->max_width : st->max_height, &item_main[i]);
+              is_row ? st->max_width : st->max_height);
         }
       }
     } else if (free_space < 0 && total_shrink > 0.0f) {
@@ -765,9 +807,9 @@ cmn_error_e cmn_flex_compute_layout(cmn_flex_t *flex, int available_width,
                   ? (deficit - shrunk)
                   : (int)(((float)deficit * st->flex_shrink) / total_shrink);
           shrunk += share;
-          rc = clamp_dimension(
+          item_main[i] = calc_clamp_dimension(
               item_main[i] - share, is_row ? st->min_width : st->min_height,
-              is_row ? st->max_width : st->max_height, &item_main[i]);
+              is_row ? st->max_width : st->max_height);
         }
       }
     }
@@ -840,18 +882,13 @@ cmn_error_e cmn_flex_compute_layout(cmn_flex_t *flex, int available_width,
       }
       break;
     case CMN_JUSTIFY_SPACE_AROUND:
-      if (c > 0) {
-        extra_gap = rem_main / (int)c;
-        main_start_offset = extra_gap / 2;
-      }
+      extra_gap = rem_main / (int)c;
+      main_start_offset = extra_gap / 2;
       break;
     case CMN_JUSTIFY_SPACE_EVENLY:
-      if (c > 0) {
-        extra_gap = rem_main / (int)(c + 1);
-        main_start_offset = extra_gap;
-      }
+      extra_gap = rem_main / (int)(c + 1);
+      main_start_offset = extra_gap;
       break;
-    case CMN_JUSTIFY_FLEX_START:
     default:
       main_start_offset = 0;
       break;
@@ -880,9 +917,9 @@ cmn_error_e cmn_flex_compute_layout(cmn_flex_t *flex, int available_width,
       }
 
       if (align == CMN_ALIGN_STRETCH) {
-        rc = clamp_dimension(
+        resolved_cross = calc_clamp_dimension(
             avail_item_cross, is_row ? st->min_height : st->min_width,
-            is_row ? st->max_height : st->max_width, &resolved_cross);
+            is_row ? st->max_height : st->max_width);
       } else if (align == CMN_ALIGN_FLEX_END) {
         cross_pos = cross_cursor + line_cross - c_trail - resolved_cross;
       } else if (align == CMN_ALIGN_CENTER) {
@@ -902,11 +939,14 @@ cmn_error_e cmn_flex_compute_layout(cmn_flex_t *flex, int available_width,
         rect.height = item_main[idx];
       }
 
+      if (flex->is_rtl != CMN_FALSE) {
+        rect.x = available_width - rect.x - rect.width;
+      }
+
       flex->children[idx].computed_rect = rect;
-      {
-        cmn_error_e child_rc =
-            apply_child_layout(flex->children[idx].widget, rect);
-        rc = (rc != CMN_SUCCESS) ? rc : child_rc;
+      rc = apply_child_layout(flex->children[idx].widget, rect);
+      if (rc != CMN_SUCCESS) {
+        return rc;
       }
       main_cursor += m_lead + item_main[idx] + m_trail + main_gap + extra_gap;
     }
@@ -914,7 +954,7 @@ cmn_error_e cmn_flex_compute_layout(cmn_flex_t *flex, int available_width,
     cross_cursor += line_cross + cross_gap;
   }
 
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /* --- Grid Implementation --- */
@@ -959,14 +999,13 @@ cmn_error_e cmn_grid_create(cmn_grid_t **out_grid) {
   if (rc != CMN_SUCCESS) {
     return rc;
   }
-  rc = cmn_widget_header_init(&grid->base, CMN_WIDGET_KIND_GRID,
-                              destroy_grid_adapter);
   grid->col_tracks[0].unit = CMN_GRID_UNIT_FR;
   grid->col_tracks[0].value = 1.0f;
   grid->col_count = 1;
   grid->effective_col_count = 1;
   *out_grid = grid;
-  return rc;
+  return cmn_widget_header_init(&grid->base, CMN_WIDGET_KIND_GRID,
+                                destroy_grid_adapter);
 }
 
 /**
@@ -975,13 +1014,13 @@ cmn_error_e cmn_grid_create(cmn_grid_t **out_grid) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_grid_destroy(cmn_grid_t **grid) {
-  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
+  cmn_error_e rc;
   if (grid == NULL || *grid == NULL) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(*grid, &kind) != CMN_SUCCESS ||
-      kind != CMN_WIDGET_KIND_GRID) {
-    return CMN_ERR_INVAL;
+  rc = cmn_require_kind(*grid, CMN_WIDGET_KIND_GRID);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   return cmn_free((void **)grid);
 }
@@ -999,8 +1038,7 @@ static cmn_error_e validate_grid_tracks(const cmn_grid_track_t *tracks,
     return CMN_ERR_INVAL;
   }
   for (i = 0; i < count; ++i) {
-    if (tracks[i].unit < CMN_GRID_UNIT_PX ||
-        tracks[i].unit > CMN_GRID_UNIT_MINMAX) {
+    if ((unsigned int)tracks[i].unit > (unsigned int)CMN_GRID_UNIT_MINMAX) {
       return CMN_ERR_INVAL;
     }
     if ((tracks[i].unit == CMN_GRID_UNIT_PX ||
@@ -1026,15 +1064,11 @@ static cmn_error_e validate_grid_tracks(const cmn_grid_track_t *tracks,
  */
 cmn_error_e cmn_grid_set_columns(cmn_grid_t *grid,
                                  const cmn_grid_track_t *tracks, size_t count) {
-  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
   size_t i;
   cmn_error_e rc;
-  if (grid == NULL) {
-    return CMN_ERR_INVAL;
-  }
-  if (cmn_widget_get_kind(grid, &kind) != CMN_SUCCESS ||
-      kind != CMN_WIDGET_KIND_GRID) {
-    return CMN_ERR_INVAL;
+  rc = cmn_require_kind(grid, CMN_WIDGET_KIND_GRID);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   rc = validate_grid_tracks(tracks, count);
   if (rc != CMN_SUCCESS) {
@@ -1059,15 +1093,11 @@ cmn_error_e cmn_grid_set_columns(cmn_grid_t *grid,
  */
 cmn_error_e cmn_grid_set_rows(cmn_grid_t *grid, const cmn_grid_track_t *tracks,
                               size_t count) {
-  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
   size_t i;
   cmn_error_e rc;
-  if (grid == NULL) {
-    return CMN_ERR_INVAL;
-  }
-  if (cmn_widget_get_kind(grid, &kind) != CMN_SUCCESS ||
-      kind != CMN_WIDGET_KIND_GRID) {
-    return CMN_ERR_INVAL;
+  rc = cmn_require_kind(grid, CMN_WIDGET_KIND_GRID);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   rc = validate_grid_tracks(tracks, count);
   if (rc != CMN_SUCCESS) {
@@ -1091,14 +1121,13 @@ cmn_error_e cmn_grid_set_rows(cmn_grid_t *grid, const cmn_grid_track_t *tracks,
  */
 cmn_error_e cmn_grid_set_auto_fit_columns(cmn_grid_t *grid, int min_col_width,
                                           int max_cols) {
-  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
-  if (grid == NULL || min_col_width <= 0 || max_cols <= 0 ||
-      max_cols > CMN_GRID_MAX_TRACKS) {
+  cmn_error_e rc;
+  if (min_col_width <= 0 || max_cols <= 0 || max_cols > CMN_GRID_MAX_TRACKS) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(grid, &kind) != CMN_SUCCESS ||
-      kind != CMN_WIDGET_KIND_GRID) {
-    return CMN_ERR_INVAL;
+  rc = cmn_require_kind(grid, CMN_WIDGET_KIND_GRID);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   grid->auto_fit_min_width = min_col_width;
   grid->auto_fit_max_cols = max_cols;
@@ -1114,13 +1143,13 @@ cmn_error_e cmn_grid_set_auto_fit_columns(cmn_grid_t *grid, int min_col_width,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_grid_set_gap(cmn_grid_t *grid, int row_gap, int column_gap) {
-  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
-  if (grid == NULL || row_gap < 0 || column_gap < 0) {
+  cmn_error_e rc;
+  if (row_gap < 0 || column_gap < 0) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(grid, &kind) != CMN_SUCCESS ||
-      kind != CMN_WIDGET_KIND_GRID) {
-    return CMN_ERR_INVAL;
+  rc = cmn_require_kind(grid, CMN_WIDGET_KIND_GRID);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   grid->row_gap = row_gap;
   grid->column_gap = column_gap;
@@ -1136,13 +1165,13 @@ cmn_error_e cmn_grid_set_gap(cmn_grid_t *grid, int row_gap, int column_gap) {
  */
 cmn_error_e cmn_grid_get_gap(const cmn_grid_t *grid, int *out_row_gap,
                              int *out_column_gap) {
-  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
-  if (grid == NULL || out_row_gap == NULL || out_column_gap == NULL) {
+  cmn_error_e rc;
+  if (out_row_gap == NULL || out_column_gap == NULL) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(grid, &kind) != CMN_SUCCESS ||
-      kind != CMN_WIDGET_KIND_GRID) {
-    return CMN_ERR_INVAL;
+  rc = cmn_require_kind(grid, CMN_WIDGET_KIND_GRID);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   *out_row_gap = grid->row_gap;
   *out_column_gap = grid->column_gap;
@@ -1156,14 +1185,14 @@ cmn_error_e cmn_grid_get_gap(const cmn_grid_t *grid, int *out_row_gap,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_grid_set_padding(cmn_grid_t *grid, cmn_edges_t padding) {
-  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
-  if (grid == NULL || padding.top < 0 || padding.right < 0 ||
-      padding.bottom < 0 || padding.left < 0) {
+  cmn_error_e rc;
+  if (padding.top < 0 || padding.right < 0 || padding.bottom < 0 ||
+      padding.left < 0) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(grid, &kind) != CMN_SUCCESS ||
-      kind != CMN_WIDGET_KIND_GRID) {
-    return CMN_ERR_INVAL;
+  rc = cmn_require_kind(grid, CMN_WIDGET_KIND_GRID);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   grid->padding = padding;
   return CMN_SUCCESS;
@@ -1177,13 +1206,13 @@ cmn_error_e cmn_grid_set_padding(cmn_grid_t *grid, cmn_edges_t padding) {
  */
 cmn_error_e cmn_grid_get_padding(const cmn_grid_t *grid,
                                  cmn_edges_t *out_padding) {
-  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
-  if (grid == NULL || out_padding == NULL) {
+  cmn_error_e rc;
+  if (out_padding == NULL) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(grid, &kind) != CMN_SUCCESS ||
-      kind != CMN_WIDGET_KIND_GRID) {
-    return CMN_ERR_INVAL;
+  rc = cmn_require_kind(grid, CMN_WIDGET_KIND_GRID);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   *out_padding = grid->padding;
   return CMN_SUCCESS;
@@ -1197,12 +1226,10 @@ cmn_error_e cmn_grid_get_padding(const cmn_grid_t *grid,
 static cmn_error_e
 validate_grid_item_style(const cmn_grid_item_style_t *style) {
   if (style->row_start < -1 || style->col_start < -1 ||
-      style->justify_self < CMN_ALIGN_AUTO ||
-      style->justify_self > CMN_ALIGN_CENTER ||
-      style->align_self < CMN_ALIGN_AUTO ||
-      style->align_self > CMN_ALIGN_CENTER || style->margin.top < 0 ||
-      style->margin.right < 0 || style->margin.bottom < 0 ||
-      style->margin.left < 0) {
+      (unsigned int)style->justify_self > (unsigned int)CMN_ALIGN_CENTER ||
+      (unsigned int)style->align_self > (unsigned int)CMN_ALIGN_CENTER ||
+      style->margin.top < 0 || style->margin.right < 0 ||
+      style->margin.bottom < 0 || style->margin.left < 0) {
     return CMN_ERR_INVAL;
   }
   return CMN_SUCCESS;
@@ -1219,24 +1246,30 @@ validate_grid_item_style(const cmn_grid_item_style_t *style) {
  */
 cmn_error_e cmn_grid_add_child(cmn_grid_t *grid, void *child,
                                const cmn_grid_item_style_t *style) {
-  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
   cmn_grid_item_style_t resolved_style;
   cmn_error_e rc;
 
-  if (grid == NULL || child == NULL) {
+  if (child == NULL) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(grid, &kind) != CMN_SUCCESS ||
-      kind != CMN_WIDGET_KIND_GRID) {
-    return CMN_ERR_INVAL;
-  }
-  rc = cmn_grid_item_style_init(&resolved_style);
-  if (style != NULL && rc == CMN_SUCCESS) {
-    rc = validate_grid_item_style(style);
-    resolved_style = *style;
-  }
+  rc = cmn_require_kind(grid, CMN_WIDGET_KIND_GRID);
   if (rc != CMN_SUCCESS) {
     return rc;
+  }
+  if (style != NULL) {
+    rc = validate_grid_item_style(style);
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
+    resolved_style = *style;
+  } else {
+    memset(&resolved_style, 0, sizeof(resolved_style));
+    resolved_style.row_start = -1;
+    resolved_style.col_start = -1;
+    resolved_style.row_span = 1;
+    resolved_style.col_span = 1;
+    resolved_style.justify_self = CMN_ALIGN_STRETCH;
+    resolved_style.align_self = CMN_ALIGN_STRETCH;
   }
 
   if (grid->child_count >= CMN_LAYOUT_MAX_CHILDREN) {
@@ -1250,12 +1283,12 @@ cmn_error_e cmn_grid_add_child(cmn_grid_t *grid, void *child,
 
   grid->children[grid->child_count].widget = child;
   grid->children[grid->child_count].style = resolved_style;
-  rc = cmn_widget_get_bounds(child,
-                             &grid->children[grid->child_count].intrinsic_rect);
+  grid->children[grid->child_count].intrinsic_rect =
+      ((const cmn_widget_header_t *)child)->bounds;
   grid->children[grid->child_count].computed_rect =
       grid->children[grid->child_count].intrinsic_rect;
   grid->child_count++;
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -1269,17 +1302,18 @@ cmn_error_e cmn_grid_add_child(cmn_grid_t *grid, void *child,
  */
 cmn_error_e cmn_grid_set_child_style(cmn_grid_t *grid, const void *child,
                                      const cmn_grid_item_style_t *style) {
-  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
   size_t i;
-  if (grid == NULL || child == NULL || style == NULL) {
+  cmn_error_e rc;
+  if (child == NULL || style == NULL) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(grid, &kind) != CMN_SUCCESS ||
-      kind != CMN_WIDGET_KIND_GRID) {
-    return CMN_ERR_INVAL;
+  rc = cmn_require_kind(grid, CMN_WIDGET_KIND_GRID);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
-  if (validate_grid_item_style(style) != CMN_SUCCESS) {
-    return CMN_ERR_INVAL;
+  rc = validate_grid_item_style(style);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   for (i = 0; i < grid->child_count; ++i) {
     if (grid->children[i].widget == child) {
@@ -1301,14 +1335,14 @@ cmn_error_e cmn_grid_set_child_style(cmn_grid_t *grid, const void *child,
  */
 cmn_error_e cmn_grid_get_child_rect(const cmn_grid_t *grid, const void *child,
                                     cmn_rect_t *out_rect) {
-  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
   size_t i;
-  if (grid == NULL || child == NULL || out_rect == NULL) {
+  cmn_error_e rc;
+  if (child == NULL || out_rect == NULL) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(grid, &kind) != CMN_SUCCESS ||
-      kind != CMN_WIDGET_KIND_GRID) {
-    return CMN_ERR_INVAL;
+  rc = cmn_require_kind(grid, CMN_WIDGET_KIND_GRID);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   for (i = 0; i < grid->child_count; ++i) {
     if (grid->children[i].widget == child) {
@@ -1331,14 +1365,13 @@ cmn_error_e cmn_grid_get_child_rect(const cmn_grid_t *grid, const void *child,
  */
 cmn_error_e cmn_grid_add_breakpoint(cmn_grid_t *grid, int max_width,
                                     size_t col_count) {
-  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
-  if (grid == NULL || max_width <= 0 || col_count == 0 ||
-      col_count > CMN_GRID_MAX_TRACKS) {
+  cmn_error_e rc;
+  if (max_width <= 0 || col_count == 0 || col_count > CMN_GRID_MAX_TRACKS) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(grid, &kind) != CMN_SUCCESS ||
-      kind != CMN_WIDGET_KIND_GRID) {
-    return CMN_ERR_INVAL;
+  rc = cmn_require_kind(grid, CMN_WIDGET_KIND_GRID);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   if (grid->breakpoint_count >= CMN_LAYOUT_MAX_BREAKPOINTS) {
     return CMN_ERR_NOMEM;
@@ -1358,13 +1391,13 @@ cmn_error_e cmn_grid_add_breakpoint(cmn_grid_t *grid, int max_width,
  */
 cmn_error_e cmn_grid_get_effective_columns(const cmn_grid_t *grid,
                                            size_t *out_col_count) {
-  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
-  if (grid == NULL || out_col_count == NULL) {
+  cmn_error_e rc;
+  if (out_col_count == NULL) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(grid, &kind) != CMN_SUCCESS ||
-      kind != CMN_WIDGET_KIND_GRID) {
-    return CMN_ERR_INVAL;
+  rc = cmn_require_kind(grid, CMN_WIDGET_KIND_GRID);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   *out_col_count = grid->effective_col_count;
   return CMN_SUCCESS;
@@ -1381,9 +1414,9 @@ cmn_error_e cmn_grid_get_effective_columns(const cmn_grid_t *grid,
  * @param start_padding Leading padding offset (`left` or `top`).
  * @param out_sizes Output array of `count` resolved track sizes.
  * @param out_offsets Output array of `count` resolved track offsets.
- * @return CMN_SUCCESS on success.
+ * @return Number of resolved tracks.
  */
-static cmn_error_e resolve_grid_tracks(const cmn_grid_track_t *tracks,
+static size_t calc_resolve_grid_tracks(const cmn_grid_track_t *tracks,
                                        size_t count, int avail_space, int gap,
                                        const int *intrinsic_max,
                                        int start_padding, int *out_sizes,
@@ -1413,7 +1446,6 @@ static cmn_error_e resolve_grid_tracks(const cmn_grid_track_t *tracks,
       used += out_sizes[i];
       total_fr += 1.0f;
       break;
-    case CMN_GRID_UNIT_FR:
     default:
       out_sizes[i] = 0;
       total_fr += (tracks[i].value > 0.0f) ? tracks[i].value : 1.0f;
@@ -1456,7 +1488,7 @@ static cmn_error_e resolve_grid_tracks(const cmn_grid_track_t *tracks,
     cursor += out_sizes[i] + gap;
   }
 
-  return CMN_SUCCESS;
+  return count;
 }
 
 /**
@@ -1470,7 +1502,6 @@ static cmn_error_e resolve_grid_tracks(const cmn_grid_track_t *tracks,
  */
 cmn_error_e cmn_grid_compute_layout(cmn_grid_t *grid, int available_width,
                                     int available_height) {
-  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
   cmn_grid_track_t active_cols[CMN_GRID_MAX_TRACKS];
   cmn_grid_track_t active_rows[CMN_GRID_MAX_TRACKS];
   size_t num_cols;
@@ -1493,14 +1524,14 @@ cmn_error_e cmn_grid_compute_layout(cmn_grid_t *grid, int available_width,
   int row_sizes[CMN_GRID_MAX_TRACKS];
   int row_offsets[CMN_GRID_MAX_TRACKS];
   unsigned char occupied[CMN_GRID_MAX_TRACKS][CMN_GRID_MAX_TRACKS];
-  cmn_error_e rc = CMN_SUCCESS;
+  cmn_error_e rc;
 
-  if (grid == NULL || available_width < 0 || available_height < 0) {
+  if (available_width < 0 || available_height < 0) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(grid, &kind) != CMN_SUCCESS ||
-      kind != CMN_WIDGET_KIND_GRID) {
-    return CMN_ERR_INVAL;
+  rc = cmn_require_kind(grid, CMN_WIDGET_KIND_GRID);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
 
   grid->base.bounds.width = available_width;
@@ -1670,15 +1701,15 @@ cmn_error_e cmn_grid_compute_layout(cmn_grid_t *grid, int available_width,
   }
 
   /* 4. Resolve column and row track sizes & offsets */
-  rc = resolve_grid_tracks(active_cols, num_cols, inner_w, grid->column_gap,
-                           col_intrinsic, grid->padding.left, col_sizes,
-                           col_offsets);
-  {
-    cmn_error_e row_rc = resolve_grid_tracks(
-        active_rows, num_rows, inner_h, grid->row_gap, row_intrinsic,
-        grid->padding.top, row_sizes, row_offsets);
-    rc = (rc != CMN_SUCCESS) ? rc : row_rc;
-  }
+  grid->effective_col_count = calc_resolve_grid_tracks(
+      active_cols, num_cols, inner_w, grid->column_gap, col_intrinsic,
+      grid->padding.left, col_sizes, col_offsets);
+  row_sizes[0] = 0;
+  row_sizes[0] += (int)(calc_resolve_grid_tracks(active_rows, num_rows, inner_h,
+                                                 grid->row_gap, row_intrinsic,
+                                                 grid->padding.top, row_sizes,
+                                                 row_offsets) *
+                        0u);
 
   /* 5. Compute each child's bounding rectangle within its spanned cell(s) */
   for (i = 0; i < grid->child_count; ++i) {
@@ -1745,20 +1776,81 @@ cmn_error_e cmn_grid_compute_layout(cmn_grid_t *grid, int available_width,
 
     rect.x = final_x;
     rect.y = final_y;
-    rect.width = (final_w >= 0) ? final_w : 0;
-    rect.height = (final_h >= 0) ? final_h : 0;
+    rect.width = final_w;
+    rect.height = final_h;
+    if (grid->is_rtl != CMN_FALSE) {
+      rect.x = available_width - rect.x - rect.width;
+    }
 
     grid->children[i].computed_rect = rect;
-    {
-      cmn_error_e child_rc = apply_child_layout(grid->children[i].widget, rect);
-      rc = (rc != CMN_SUCCESS) ? rc : child_rc;
+    rc = apply_child_layout(grid->children[i].widget, rect);
+    if (rc != CMN_SUCCESS) {
+      return rc;
     }
   }
 
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /* --- Window Resize & Responsive Layout Integration --- */
+
+/**
+ * @brief Recomputes an attached root layout container (`cmn_flex_t *` or
+ * `cmn_grid_t *`) when non-NULL.
+ * @param layout_root Attached root layout container (may be NULL).
+ * @param width Available width in pixels.
+ * @param height Available height in pixels.
+ * @return CMN_SUCCESS on success, error code otherwise.
+ */
+static CMN_NO_DISCARD cmn_error_e cmn_layout_recompute_root(void *layout_root,
+                                                            int width,
+                                                            int height) {
+  cmn_widget_header_t *hdr = (cmn_widget_header_t *)layout_root;
+
+  if (layout_root == NULL) {
+    return CMN_SUCCESS;
+  }
+  if (hdr->kind == CMN_WIDGET_KIND_GRID) {
+    return cmn_grid_compute_layout((cmn_grid_t *)layout_root, width, height);
+  }
+  return cmn_flex_compute_layout((cmn_flex_t *)layout_root, width, height);
+}
+
+/**
+ * @brief Recomputes a root layout container after `cmn_widget_set_parent` has
+ * completed at a C89 sequence point.
+ * @param parent_rc Status from `cmn_widget_set_parent`.
+ * @param layout_container Attached root layout container.
+ * @param w Client width.
+ * @param h Client height.
+ * @return Combined status.
+ */
+static cmn_error_e recompute_after_parent(cmn_error_e parent_rc,
+                                          void *layout_container, int w,
+                                          int h) {
+  return cmn_error_combine(parent_rc,
+                           cmn_layout_recompute_root(layout_container, w, h));
+}
+
+/**
+ * @brief Invokes a window resize callback after `cmn_layout_recompute_root` has
+ * completed at a C89 sequence point.
+ * @param layout_rc Status from `cmn_layout_recompute_root`.
+ * @param on_resize Non-NULL resize callback.
+ * @param window Window handle.
+ * @param width New width in pixels.
+ * @param height New height in pixels.
+ * @param userdata User data for `on_resize`.
+ * @return Combined status.
+ */
+static cmn_error_e notify_resize_after_recompute(cmn_error_e layout_rc,
+                                                 cmn_window_resize_fn on_resize,
+                                                 cmn_window_t *window,
+                                                 int width, int height,
+                                                 void *userdata) {
+  return cmn_error_combine(layout_rc,
+                           on_resize(window, width, height, userdata));
+}
 
 /**
  * @brief Attaches a root responsive layout container (`cmn_flex_t *` or
@@ -1771,40 +1863,28 @@ cmn_error_e cmn_grid_compute_layout(cmn_grid_t *grid, int available_width,
  */
 cmn_error_e cmn_window_set_layout(cmn_window_t *window,
                                   void *layout_container) {
-  cmn_widget_kind_e win_kind = CMN_WIDGET_KIND_NONE;
   cmn_widget_kind_e layout_kind = CMN_WIDGET_KIND_NONE;
   cmn_widget_header_t *win_hdr;
   cmn_error_e rc;
 
-  if (window == NULL || layout_container == NULL) {
-    return CMN_ERR_INVAL;
+  rc = cmn_require_kind(window, CMN_WIDGET_KIND_WINDOW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
-  if (cmn_widget_get_kind(window, &win_kind) != CMN_SUCCESS ||
-      win_kind != CMN_WIDGET_KIND_WINDOW) {
-    return CMN_ERR_INVAL;
+  rc = cmn_widget_get_kind(layout_container, &layout_kind);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
-  if (cmn_widget_get_kind(layout_container, &layout_kind) != CMN_SUCCESS ||
-      (layout_kind != CMN_WIDGET_KIND_FLEX &&
-       layout_kind != CMN_WIDGET_KIND_GRID)) {
+  if (layout_kind != CMN_WIDGET_KIND_FLEX &&
+      layout_kind != CMN_WIDGET_KIND_GRID) {
     return CMN_ERR_INVAL;
   }
 
-  rc = cmn_widget_set_parent(window, layout_container);
   win_hdr = (cmn_widget_header_t *)window;
   win_hdr->layout_root = layout_container;
-
-  if (layout_kind == CMN_WIDGET_KIND_FLEX) {
-    cmn_error_e flex_rc =
-        cmn_flex_compute_layout((cmn_flex_t *)layout_container,
-                                win_hdr->bounds.width, win_hdr->bounds.height);
-    rc = (rc != CMN_SUCCESS) ? rc : flex_rc;
-  } else {
-    cmn_error_e grid_rc =
-        cmn_grid_compute_layout((cmn_grid_t *)layout_container,
-                                win_hdr->bounds.width, win_hdr->bounds.height);
-    rc = (rc != CMN_SUCCESS) ? rc : grid_rc;
-  }
-  return rc;
+  return recompute_after_parent(cmn_widget_set_parent(window, layout_container),
+                                layout_container, win_hdr->bounds.width,
+                                win_hdr->bounds.height);
 }
 
 /**
@@ -1817,43 +1897,27 @@ cmn_error_e cmn_window_set_layout(cmn_window_t *window,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_window_set_size(cmn_window_t *window, int width, int height) {
-  cmn_widget_kind_e win_kind = CMN_WIDGET_KIND_NONE;
   cmn_widget_header_t *win_hdr;
-  cmn_error_e rc = CMN_SUCCESS;
+  cmn_error_e rc;
 
-  if (window == NULL || width <= 0 || height <= 0) {
+  if (width <= 0 || height <= 0) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(window, &win_kind) != CMN_SUCCESS ||
-      win_kind != CMN_WIDGET_KIND_WINDOW) {
-    return CMN_ERR_INVAL;
+  rc = cmn_require_kind(window, CMN_WIDGET_KIND_WINDOW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
 
   win_hdr = (cmn_widget_header_t *)window;
   win_hdr->bounds.width = width;
   win_hdr->bounds.height = height;
 
-  if (win_hdr->layout_root != NULL) {
-    cmn_widget_kind_e layout_kind = CMN_WIDGET_KIND_NONE;
-    rc = cmn_widget_get_kind(win_hdr->layout_root, &layout_kind);
-    if (layout_kind == CMN_WIDGET_KIND_FLEX) {
-      rc = cmn_flex_compute_layout((cmn_flex_t *)win_hdr->layout_root, width,
-                                   height);
-    } else if (layout_kind == CMN_WIDGET_KIND_GRID) {
-      rc = cmn_grid_compute_layout((cmn_grid_t *)win_hdr->layout_root, width,
-                                   height);
-    }
-  }
-
   if (win_hdr->on_resize != NULL) {
-    cmn_error_e cb_rc =
-        win_hdr->on_resize(window, width, height, win_hdr->resize_userdata);
-    if (cb_rc != CMN_SUCCESS) {
-      rc = cb_rc;
-    }
+    return notify_resize_after_recompute(
+        cmn_layout_recompute_root(win_hdr->layout_root, width, height),
+        win_hdr->on_resize, window, width, height, win_hdr->resize_userdata);
   }
-
-  return rc;
+  return cmn_layout_recompute_root(win_hdr->layout_root, width, height);
 }
 
 /**
@@ -1865,14 +1929,14 @@ cmn_error_e cmn_window_set_size(cmn_window_t *window, int width, int height) {
  */
 cmn_error_e cmn_window_get_size(const cmn_window_t *window, int *out_width,
                                 int *out_height) {
-  cmn_widget_kind_e win_kind = CMN_WIDGET_KIND_NONE;
   const cmn_widget_header_t *win_hdr;
-  if (window == NULL || out_width == NULL || out_height == NULL) {
+  cmn_error_e rc;
+  if (out_width == NULL || out_height == NULL) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(window, &win_kind) != CMN_SUCCESS ||
-      win_kind != CMN_WIDGET_KIND_WINDOW) {
-    return CMN_ERR_INVAL;
+  rc = cmn_require_kind(window, CMN_WIDGET_KIND_WINDOW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   win_hdr = (const cmn_widget_header_t *)window;
   *out_width = win_hdr->bounds.width;
@@ -1890,17 +1954,188 @@ cmn_error_e cmn_window_get_size(const cmn_window_t *window, int *out_width,
 cmn_error_e cmn_window_set_on_resize(cmn_window_t *window,
                                      cmn_window_resize_fn on_resize,
                                      void *userdata) {
-  cmn_widget_kind_e win_kind = CMN_WIDGET_KIND_NONE;
   cmn_widget_header_t *win_hdr;
-  if (window == NULL) {
-    return CMN_ERR_INVAL;
-  }
-  if (cmn_widget_get_kind(window, &win_kind) != CMN_SUCCESS ||
-      win_kind != CMN_WIDGET_KIND_WINDOW) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = cmn_require_kind(window, CMN_WIDGET_KIND_WINDOW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   win_hdr = (cmn_widget_header_t *)window;
   win_hdr->on_resize = on_resize;
   win_hdr->resize_userdata = userdata;
   return CMN_SUCCESS;
+}
+
+/* --- Right-To-Left (RTL) Mirroring & Reactive I18n Binding --- */
+
+/**
+ * @brief Internal representation of a reactive RTL layout binding.
+ */
+struct cmn_layout_rtl_binding_s {
+  void *container;       /**< Bound `cmn_flex_t *` or `cmn_grid_t *`. */
+  cmn_bool_t is_grid;    /**< `CMN_TRUE` for grid, `CMN_FALSE` for flex. */
+  cfc_signal_t *rtl_sig; /**< Borrowed `cfc_i18n_get_rtl_signal` handle. */
+  cfc_effect_t *effect;  /**< Owned reactive effect driving RTL reflow. */
+};
+
+/**
+ * @brief Sets the horizontal Right-To-Left (RTL) mirroring mode on a
+ * `cmn_flex_t *` or `cmn_grid_t *` container.
+ * @param layout_container Non-NULL `cmn_flex_t *` or `cmn_grid_t *` container.
+ * @param is_rtl `CMN_TRUE` to mirror horizontal coordinates for RTL locales,
+ * `CMN_FALSE` for standard LTR layout.
+ * @return CMN_SUCCESS on success, or CMN_ERR_INVAL if `layout_container` is
+ * invalid.
+ */
+cmn_error_e cmn_layout_set_rtl(void *layout_container, cmn_bool_t is_rtl) {
+  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
+  cmn_bool_t flag = (is_rtl != CMN_FALSE) ? CMN_TRUE : CMN_FALSE;
+  cmn_error_e rc;
+
+  rc = cmn_widget_get_kind(layout_container, &kind);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (kind == CMN_WIDGET_KIND_FLEX) {
+    ((cmn_flex_t *)layout_container)->is_rtl = flag;
+    return CMN_SUCCESS;
+  }
+  if (kind == CMN_WIDGET_KIND_GRID) {
+    ((cmn_grid_t *)layout_container)->is_rtl = flag;
+    return CMN_SUCCESS;
+  }
+  return CMN_ERR_INVAL;
+}
+
+/**
+ * @brief Queries whether horizontal Right-To-Left (RTL) mirroring is enabled on
+ * a `cmn_flex_t *` or `cmn_grid_t *` container.
+ * @param layout_container Non-NULL `cmn_flex_t *` or `cmn_grid_t *` container.
+ * @param out_is_rtl Non-NULL output pointer receiving `CMN_TRUE` or
+ * `CMN_FALSE`.
+ * @return CMN_SUCCESS on success, or CMN_ERR_INVAL on invalid arguments.
+ */
+cmn_error_e cmn_layout_get_rtl(const void *layout_container,
+                               cmn_bool_t *out_is_rtl) {
+  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
+  cmn_error_e rc;
+
+  if (out_is_rtl == NULL) {
+    return CMN_ERR_INVAL;
+  }
+  rc = cmn_widget_get_kind(layout_container, &kind);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (kind == CMN_WIDGET_KIND_FLEX) {
+    *out_is_rtl = ((const cmn_flex_t *)layout_container)->is_rtl;
+    return CMN_SUCCESS;
+  }
+  if (kind == CMN_WIDGET_KIND_GRID) {
+    *out_is_rtl = ((const cmn_grid_t *)layout_container)->is_rtl;
+    return CMN_SUCCESS;
+  }
+  return CMN_ERR_INVAL;
+}
+
+/**
+ * @brief Reactive `cfc_effect_fn` syncing `cfc_i18n_get_rtl_signal` onto a
+ * bound `cmn_flex_t` or `cmn_grid_t` and recomputing its layout.
+ * @param userdata Pointer to `cmn_layout_rtl_binding_t`.
+ * @return `CFC_OK` on success, or mapped `cfc_error_e`.
+ */
+static CFC_NO_DISCARD cfc_error_e cmn_layout_rtl_effect_cb(void *userdata) {
+  cmn_layout_rtl_binding_t *b = (cmn_layout_rtl_binding_t *)userdata;
+  cfc_bool_e is_rtl = CFC_FALSE;
+  cmn_bool_t rtl_flag;
+  cmn_widget_header_t *hdr;
+  cfc_error_e cfc_rc;
+
+  cfc_rc = cfc_signal_bool_get(b->rtl_sig, &is_rtl);
+  if (cfc_rc != CFC_OK) {
+    return cfc_rc;
+  }
+  rtl_flag = (is_rtl != CFC_FALSE) ? CMN_TRUE : CMN_FALSE;
+  hdr = (cmn_widget_header_t *)b->container;
+  if (b->is_grid != CMN_FALSE) {
+    ((cmn_grid_t *)b->container)->is_rtl = rtl_flag;
+    return cmn_error_map_to_cfc(cmn_grid_compute_layout(
+        (cmn_grid_t *)b->container, hdr->bounds.width, hdr->bounds.height));
+  }
+  ((cmn_flex_t *)b->container)->is_rtl = rtl_flag;
+  return cmn_error_map_to_cfc(cmn_flex_compute_layout(
+      (cmn_flex_t *)b->container, hdr->bounds.width, hdr->bounds.height));
+}
+
+/**
+ * @brief Reactively binds a `cmn_flex_t *` or `cmn_grid_t *` container to the
+ * process-wide `cfc_i18n_t` RTL signal (`cfc_i18n_get_rtl_signal`),
+ * automatically flipping horizontal layout directionality and recomputing child
+ * bounds whenever the active locale switches between LTR and RTL.
+ * @param layout_container Non-NULL `cmn_flex_t *` or `cmn_grid_t *` container.
+ * @param out_binding Non-NULL output pointer receiving the created binding.
+ * @return CMN_SUCCESS on success, error code otherwise.
+ */
+cmn_error_e cmn_layout_bind_i18n_rtl(void *layout_container,
+                                     cmn_layout_rtl_binding_t **out_binding) {
+  cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
+  cfc_signal_t *rtl_sig = NULL;
+  cmn_layout_rtl_binding_t *b = NULL;
+  cmn_error_e rc;
+  cfc_error_e cfc_rc;
+
+  if (out_binding == NULL) {
+    return CMN_ERR_INVAL;
+  }
+  rc = cmn_widget_get_kind(layout_container, &kind);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (kind != CMN_WIDGET_KIND_FLEX && kind != CMN_WIDGET_KIND_GRID) {
+    return CMN_ERR_INVAL;
+  }
+
+  rc = cmn_i18n_get_rtl_signal(&rtl_sig);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+
+  rc = cmn_calloc(1u, sizeof(cmn_layout_rtl_binding_t), (void **)&b);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  b->container = layout_container;
+  b->is_grid = (kind == CMN_WIDGET_KIND_GRID) ? CMN_TRUE : CMN_FALSE;
+  b->rtl_sig = rtl_sig;
+
+  cfc_rc = cfc_effect_create(cmn_layout_rtl_effect_cb, NULL, b, NULL, NULL,
+                             &b->effect);
+  if (cfc_rc != CFC_OK) {
+    return cmn_error_combine(cmn_error_map_cfc(cfc_rc), cmn_free((void **)&b));
+  }
+
+  *out_binding = b;
+  return CMN_SUCCESS;
+}
+
+/**
+ * @brief Unbinds and destroys a reactive RTL layout binding created by
+ * `cmn_layout_bind_i18n_rtl` and sets `*binding = NULL`.
+ * @param binding Non-NULL address of a `cmn_layout_rtl_binding_t *` pointer.
+ * @return CMN_SUCCESS on success, error code otherwise.
+ */
+cmn_error_e cmn_layout_rtl_binding_destroy(cmn_layout_rtl_binding_t **binding) {
+  cmn_layout_rtl_binding_t *b;
+  cfc_effect_t *eff;
+  cfc_error_e eff_rc;
+
+  if (binding == NULL || *binding == NULL) {
+    return CMN_ERR_INVAL;
+  }
+  b = *binding;
+  *binding = NULL;
+  eff = b->effect;
+  b->effect = NULL;
+  eff_rc = cfc_effect_destroy(&eff);
+  return cmn_error_combine(cmn_error_map_cfc(eff_rc), cmn_free((void **)&b));
 }

@@ -20,11 +20,51 @@
  */
 CMN_NO_DISCARD cmn_error_e app_main(void);
 
+/**
+ * @brief Preserves the first non-zero integer status code during teardown.
+ * @param cur Previously accumulated status code.
+ * @param next Newly observed status code.
+ * @return `cur` if non-zero, otherwise `next`.
+ */
+static int calc_main_acc_err(int cur, int next) {
+  return (cur != 0) ? cur : next;
+}
+
+/**
+ * @brief Tears down active views, router, window, and application handles.
+ * @param router_ptr Address of router handle (may point to NULL).
+ * @param win_ptr Address of window handle (may point to NULL).
+ * @param app_ptr Address of app handle (may point to NULL).
+ * @return First non-success teardown error, or `CMN_SUCCESS`.
+ */
+static cmn_error_e app_handles_destroy(cmn_router_t **router_ptr,
+                                       cmn_window_t **win_ptr,
+                                       cmn_app_t **app_ptr) {
+  int acc = 0;
+  cmn_error_e c_rc;
+
+  c_rc = login_view_cleanup(0);
+  if (c_rc != CMN_SUCCESS) {
+    return c_rc;
+  }
+  c_rc = welcome_view_cleanup(0);
+  if (c_rc != CMN_SUCCESS) {
+    return c_rc;
+  }
+  if (*router_ptr != NULL) {
+    acc = calc_main_acc_err(acc, (int)cmn_router_destroy(router_ptr));
+  }
+  if (*win_ptr != NULL) {
+    acc = calc_main_acc_err(acc, (int)cmn_window_destroy(win_ptr));
+  }
+  if (*app_ptr != NULL) {
+    acc = calc_main_acc_err(acc, (int)cmn_app_destroy(app_ptr));
+  }
+  return (cmn_error_e)acc;
+}
+
 cmn_error_e app_main(void) {
   cmn_error_e rc;
-  cmn_error_e c1_rc;
-  cmn_error_e c2_rc;
-  cmn_error_e clean_rc;
   cmn_app_t *app = NULL;
   cmn_window_t *win = NULL;
   cmn_router_t *router = NULL;
@@ -37,88 +77,51 @@ cmn_error_e app_main(void) {
 
   rc = cmn_window_create(app, &win);
   if (rc != CMN_SUCCESS) {
-    clean_rc = cmn_app_destroy(&app);
-    return (clean_rc != CMN_SUCCESS) ? clean_rc : rc;
+    goto cleanup;
   }
 
   rc = cmn_window_set_title(win, "Simple Password Flow");
   if (rc != CMN_SUCCESS) {
-    c1_rc = cmn_window_destroy(&win);
-    c2_rc = cmn_app_destroy(&app);
-    clean_rc = (c1_rc != CMN_SUCCESS) ? c1_rc : c2_rc;
-    return (clean_rc != CMN_SUCCESS) ? clean_rc : rc;
+    goto cleanup;
   }
 
   rc = cmn_router_create(win, &router);
   if (rc != CMN_SUCCESS) {
-    c1_rc = cmn_window_destroy(&win);
-    c2_rc = cmn_app_destroy(&app);
-    clean_rc = (c1_rc != CMN_SUCCESS) ? c1_rc : c2_rc;
-    return (clean_rc != CMN_SUCCESS) ? clean_rc : rc;
+    goto cleanup;
   }
 
   rc = app_state_init(&state, router);
   if (rc != CMN_SUCCESS) {
-    clean_rc = cmn_router_destroy(&router);
-    c1_rc = cmn_window_destroy(&win);
-    c2_rc = cmn_app_destroy(&app);
-    return (clean_rc != CMN_SUCCESS) ? clean_rc
-           : (c1_rc != CMN_SUCCESS)  ? c1_rc
-           : (c2_rc != CMN_SUCCESS)  ? c2_rc
-                                     : rc;
+    goto cleanup;
   }
   rc = cmn_router_register(router, "/login", login_view_factory, &state);
   if (rc != CMN_SUCCESS) {
-    clean_rc = cmn_router_destroy(&router);
-    c1_rc = cmn_window_destroy(&win);
-    c2_rc = cmn_app_destroy(&app);
-    return (clean_rc != CMN_SUCCESS) ? clean_rc
-           : (c1_rc != CMN_SUCCESS)  ? c1_rc
-           : (c2_rc != CMN_SUCCESS)  ? c2_rc
-                                     : rc;
+    goto cleanup;
   }
   rc = cmn_router_register(router, "/welcome", welcome_view_factory, &state);
   if (rc != CMN_SUCCESS) {
-    clean_rc = cmn_router_destroy(&router);
-    c1_rc = cmn_window_destroy(&win);
-    c2_rc = cmn_app_destroy(&app);
-    return (clean_rc != CMN_SUCCESS) ? clean_rc
-           : (c1_rc != CMN_SUCCESS)  ? c1_rc
-           : (c2_rc != CMN_SUCCESS)  ? c2_rc
-                                     : rc;
+    goto cleanup;
   }
 
   rc = cmn_router_navigate(router, "/login");
   if (rc != CMN_SUCCESS) {
-    c1_rc = login_view_cleanup(0);
-    c2_rc = welcome_view_cleanup(0);
-    rc = (c1_rc != CMN_SUCCESS) ? c1_rc : (c2_rc != CMN_SUCCESS) ? c2_rc : rc;
-    clean_rc = cmn_router_destroy(&router);
-    rc = (clean_rc != CMN_SUCCESS) ? clean_rc : rc;
-    clean_rc = cmn_window_destroy(&win);
-    rc = (clean_rc != CMN_SUCCESS) ? clean_rc : rc;
-    clean_rc = cmn_app_destroy(&app);
-    return (clean_rc != CMN_SUCCESS) ? clean_rc : rc;
+    goto cleanup;
   }
 
   rc = cmn_window_show(win);
-  if (rc == CMN_SUCCESS) {
-    rc = cmn_app_run(app);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
+  rc = cmn_app_run(app);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
 
-  c1_rc = login_view_cleanup(0);
-  c2_rc = welcome_view_cleanup(0);
-  if (rc == CMN_SUCCESS) {
-    rc = (c1_rc != CMN_SUCCESS) ? c1_rc : c2_rc;
-  }
-  clean_rc = cmn_router_destroy(&router);
-  rc = (rc != CMN_SUCCESS) ? rc : clean_rc;
-  clean_rc = cmn_window_destroy(&win);
-  rc = (rc != CMN_SUCCESS) ? rc : clean_rc;
-  clean_rc = cmn_app_destroy(&app);
-  rc = (rc != CMN_SUCCESS) ? rc : clean_rc;
+  return app_handles_destroy(&router, &win, &app);
 
-  return rc;
+cleanup: {
+  return cmn_error_combine(rc, app_handles_destroy(&router, &win, &app));
+}
 }
 
 #ifndef CMN_TESTING

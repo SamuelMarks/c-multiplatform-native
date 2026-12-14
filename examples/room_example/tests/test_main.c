@@ -1,5 +1,6 @@
 /* clang-format off */
 #include "greatest.h"
+#include "cmn/memory.h"
 #include "room_app.h"
 /* clang-format on */
 
@@ -7,14 +8,6 @@
  * @file test_main.c
  * @brief Unit tests for the Room ORM example workflow.
  */
-
-/**
- * @brief External test helper `cmn_mock_alloc_set`.
- * @param fail Whether to fail (1) or not (0).
- * @param count Number of allocations before failing.
- * @return CMN_SUCCESS on success.
- */
-extern cmn_error_e cmn_mock_alloc_set(int fail, int count);
 
 /**
  * @brief Verifies `room_example_run` NULL handling, OOM rollback, and normal
@@ -27,7 +20,7 @@ TEST test_room_example_workflow(void) {
 
   ASSERT_EQ(CMN_ERR_INVAL, room_example_run(NULL));
 
-  for (i = 0; i < 12; ++i) {
+  for (i = 0; i < 128; ++i) {
     cmn_error_e rc;
     ASSERT_EQ(CMN_SUCCESS, cmn_mock_alloc_set(1, i));
     rc = room_example_run(&found_id);

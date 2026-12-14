@@ -1,14 +1,14 @@
 #ifndef CMN_HANDLE_MAP_H
 #define CMN_HANDLE_MAP_H
 
-#ifdef __cplusplus
-extern "C" {
-#endif /* __cplusplus */
-
 /* clang-format off */
 #include "cmn/error.h"
 #include "cmn/widget.h"
 /* clang-format on */
+
+#ifdef __cplusplus
+extern "C" {
+#endif /* __cplusplus */
 
 /**
  * @file handle_map.h
