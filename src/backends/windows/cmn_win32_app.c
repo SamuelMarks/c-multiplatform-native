@@ -1,6 +1,7 @@
 /* clang-format off */
 #include "cmn/app.h"
 #include "cmn/memory.h"
+#include "cmn_internal.h"
 #include <winsock2.h>
 #include <objbase.h>
 /* clang-format on */
@@ -69,7 +70,6 @@ cmn_error_e cmn_app_create(cmn_app_t **out_app) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_app_run(cmn_app_t *app) {
-  cmn_error_e rc = CMN_SUCCESS;
   if (app == NULL) {
     return CMN_ERR_INVAL;
   }
@@ -84,13 +84,20 @@ cmn_error_e cmn_app_run(cmn_app_t *app) {
         struct win32_task_payload_s *payload =
             (struct win32_task_payload_s *)msg.lParam;
         if (payload != NULL) {
-          cmn_error_e free_rc;
-          if (payload->task != NULL) {
-            cmn_error_e task_rc = payload->task(payload->userdata);
-            rc = (rc != CMN_SUCCESS) ? rc : task_rc;
+          cmn_task_fn task_fn = payload->task;
+          void *ud = payload->userdata;
+          cmn_error_e free_rc = cmn_free((void **)&payload);
+          if (task_fn != NULL) {
+            cmn_error_e task_rc = task_fn(ud);
+            if (task_rc != CMN_SUCCESS) {
+              app->is_running = 0;
+              return cmn_error_combine(task_rc, free_rc);
+            }
           }
-          free_rc = cmn_free((void **)&payload);
-          rc = (rc != CMN_SUCCESS) ? rc : free_rc;
+          if (free_rc != CMN_SUCCESS) {
+            app->is_running = 0;
+            return free_rc;
+          }
         }
       } else {
         TranslateMessage(&msg);
@@ -100,7 +107,7 @@ cmn_error_e cmn_app_run(cmn_app_t *app) {
   }
 #endif
 
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -137,20 +144,26 @@ cmn_error_e cmn_app_destroy(cmn_app_t **app) {
 }
 
 /**
- * @brief Posts a task to be executed on the main UI thread.
- * @param app The application instance.
- * @param task The function pointer to execute.
- * @param userdata User data passed to the task function.
+ * @brief Posts a task to the native UI thread and clears `*inout_userdata` once
+ * ownership has been transferred to synchronous execution or the native queue.
+ * @param app Non-NULL application instance.
+ * @param task Non-NULL task callback to execute on the UI thread.
+ * @param inout_userdata Non-NULL pointer to opaque user payload pointer; set to
+ * `NULL` once `task` runs or is enqueued, or left intact on enqueue failure.
  * @return CMN_SUCCESS on success, error code otherwise.
  */
-cmn_error_e cmn_app_post_task(cmn_app_t *app, cmn_error_e (*task)(void *),
-                              void *userdata) {
-  if (app == NULL || task == NULL) {
+cmn_error_e cmn_backend_post_task_owned(cmn_app_t *app,
+                                        cmn_error_e (*task)(void *),
+                                        void **inout_userdata) {
+  void *ud;
+  if (app == NULL || task == NULL || inout_userdata == NULL) {
     return CMN_ERR_INVAL;
   }
 
 #ifdef CMN_TESTING
-  return task(userdata);
+  ud = *inout_userdata;
+  *inout_userdata = NULL;
+  return task(ud);
 #else
   {
     struct win32_task_payload_s *payload = NULL;
@@ -159,13 +172,27 @@ cmn_error_e cmn_app_post_task(cmn_app_t *app, cmn_error_e (*task)(void *),
     if (rc != CMN_SUCCESS) {
       return rc;
     }
+    ud = *inout_userdata;
     payload->task = task;
-    payload->userdata = userdata;
+    payload->userdata = ud;
     if (!PostThreadMessageW(app->thread_id, CMN_WM_TASK, 0, (LPARAM)payload)) {
-      rc = cmn_free((void **)&payload);
-      return rc != CMN_SUCCESS ? rc : CMN_ERR_IO;
+      return cmn_error_combine(CMN_ERR_IO, cmn_free((void **)&payload));
     }
+    *inout_userdata = NULL;
   }
   return CMN_SUCCESS;
 #endif
+}
+
+/**
+ * @brief Posts a task to be executed on the main UI thread.
+ * @param app The application instance.
+ * @param task The function pointer to execute.
+ * @param userdata User data passed to the task function.
+ * @return CMN_SUCCESS on success, error code otherwise.
+ */
+cmn_error_e cmn_app_post_task(cmn_app_t *app, cmn_error_e (*task)(void *),
+                              void *userdata) {
+  void *ud = userdata;
+  return cmn_backend_post_task_owned(app, task, &ud);
 }

@@ -1,6 +1,7 @@
 /* clang-format off */
 #include "cmn/error.h"
 #include "cmn/app.h"
+#include "cmn_internal.h"
 #include "cfc/memory.h"
 #include <stddef.h>
 /* clang-format on */
@@ -274,7 +275,8 @@ static CMN_NO_DISCARD cmn_error_e cmn_cfc_dispatch_task_runner(void *userdata) {
  */
 static CFC_NO_DISCARD cfc_error_e cmn_app_cfc_dispatch_cb(
     cfc_dispatch_task_fn task, void *task_arg, void *ui_ctx) {
-  cmn_cfc_dispatch_trampoline_t *tramp = NULL;
+  void *tramp_raw = NULL;
+  cmn_cfc_dispatch_trampoline_t *tramp;
   cfc_error_e cfc_rc;
   cmn_error_e post_rc;
 
@@ -282,20 +284,26 @@ static CFC_NO_DISCARD cfc_error_e cmn_app_cfc_dispatch_cb(
     return CFC_ERR_INVAL;
   }
 
-  cfc_rc = cfc_malloc(sizeof(cmn_cfc_dispatch_trampoline_t), (void **)&tramp);
+  cfc_rc = cfc_malloc(sizeof(cmn_cfc_dispatch_trampoline_t), &tramp_raw);
   if (cfc_rc != CFC_OK) {
     return cfc_rc;
   }
+  tramp = (cmn_cfc_dispatch_trampoline_t *)tramp_raw;
   tramp->task = task;
   tramp->task_arg = task_arg;
 
-  post_rc = cmn_app_post_task((cmn_app_t *)ui_ctx, cmn_cfc_dispatch_task_runner,
-                              tramp);
+  post_rc = cmn_backend_post_task_owned(
+      (cmn_app_t *)ui_ctx, cmn_cfc_dispatch_task_runner, &tramp_raw);
   if (post_rc != CMN_SUCCESS) {
-    return cmn_error_map_to_cfc(post_rc);
+    goto cleanup;
   }
 
   return CFC_OK;
+
+cleanup: {
+  return cmn_error_map_to_cfc(
+      cmn_error_combine(post_rc, cmn_error_map_cfc(cfc_free(&tramp_raw))));
+}
 }
 
 /**

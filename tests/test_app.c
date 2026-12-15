@@ -1,6 +1,7 @@
 /* clang-format off */
 #include "greatest.h"
 #include "../src/cmn_internal.h"
+#include "../src/handle_map.h"
 #include "cmn/app.h"
 #include "cmn/memory.h"
 #include "cmn/string_safe.h"
@@ -1766,6 +1767,153 @@ TEST test_widget_full_branch_coverage(void) {
 }
 
 /**
+ * @brief Verifies backend `cleanup:` rollback on `cmn_handle_map_add` failures
+ * and atomic state preservation when widget string buffers overflow.
+ * @return Greatest test result code.
+ */
+TEST test_widget_cleanup_and_overflow_rollbacks(void) {
+  cmn_app_t *app = NULL;
+  cmn_popup_t *pu = NULL;
+  cmn_combo_t *co = NULL;
+  cmn_listbox_t *lb = NULL;
+  cmn_tableview_t *tbl = NULL;
+  cmn_webview_t *wv = NULL;
+  cmn_tabs_t *tabs = NULL;
+  cmn_textview_t *tv = NULL;
+  cmn_textbox_t *tb = NULL;
+  const char *str_out = NULL;
+  double font_sz = 0.0;
+  uint32_t font_mask = 0u;
+  uint32_t cnt = 99u;
+  char over_item[160];
+  char over_text[520];
+
+  memset(over_item, 'x', sizeof(over_item) - 1u);
+  over_item[sizeof(over_item) - 1u] = '\0';
+  memset(over_text, 'y', sizeof(over_text) - 1u);
+  over_text[sizeof(over_text) - 1u] = '\0';
+
+  ASSERT_EQ(CMN_SUCCESS, cmn_app_create(&app));
+  ASSERT_EQ(CMN_SUCCESS, cmn_handle_map_init());
+
+#ifdef __APPLE__
+  {
+    cmn_window_t *win_fail = (cmn_window_t *)0x1;
+    cmn_button_t *btn_fail = (cmn_button_t *)0x1;
+    cmn_label_t *lbl_fail = (cmn_label_t *)0x1;
+    cmn_textbox_t *tb_fail = (cmn_textbox_t *)0x1;
+    cmn_textview_t *tv_fail = (cmn_textview_t *)0x1;
+    cmn_vbox_t *vb_fail = (cmn_vbox_t *)0x1;
+    cmn_hbox_t *hb_fail = (cmn_hbox_t *)0x1;
+    cmn_error_e rc_win;
+    cmn_error_e rc_btn;
+    cmn_error_e rc_lbl;
+    cmn_error_e rc_tb;
+    cmn_error_e rc_tv;
+    cmn_error_e rc_vb;
+    cmn_error_e rc_hb;
+
+    ASSERT_EQ(CMN_SUCCESS, cmn_handle_map_mock_mutex_lock_set(1));
+    rc_win = cmn_window_create(app, &win_fail);
+    rc_btn = cmn_button_create(&btn_fail);
+    rc_lbl = cmn_label_create(&lbl_fail);
+    rc_tb = cmn_textbox_create(&tb_fail);
+    rc_tv = cmn_textview_create(&tv_fail);
+    rc_vb = cmn_vbox_create(&vb_fail);
+    rc_hb = cmn_hbox_create(&hb_fail);
+    ASSERT_EQ(CMN_SUCCESS, cmn_handle_map_mock_mutex_lock_set(0));
+
+    ASSERT_EQ(CMN_ERR_IO, rc_win);
+    ASSERT_EQ((void *)NULL, win_fail);
+    ASSERT_EQ(CMN_ERR_IO, rc_btn);
+    ASSERT_EQ((void *)NULL, btn_fail);
+    ASSERT_EQ(CMN_ERR_IO, rc_lbl);
+    ASSERT_EQ((void *)NULL, lbl_fail);
+    ASSERT_EQ(CMN_ERR_IO, rc_tb);
+    ASSERT_EQ((void *)NULL, tb_fail);
+    ASSERT_EQ(CMN_ERR_IO, rc_tv);
+    ASSERT_EQ((void *)NULL, tv_fail);
+    ASSERT_EQ(CMN_ERR_IO, rc_vb);
+    ASSERT_EQ((void *)NULL, vb_fail);
+    ASSERT_EQ(CMN_ERR_IO, rc_hb);
+    ASSERT_EQ((void *)NULL, hb_fail);
+  }
+#endif
+
+  ASSERT_EQ(CMN_SUCCESS, cmn_textbox_create(&tb));
+  ASSERT_EQ(CMN_SUCCESS, cmn_textbox_set_text(tb, "keep_me"));
+#if defined(__APPLE__) && defined(__clang__)
+  {
+    cmn_error_e rc_pw;
+    ASSERT_EQ(CMN_SUCCESS, cmn_handle_map_mock_mutex_lock_set(1));
+    rc_pw = cmn_textbox_set_password(tb, 1);
+    ASSERT_EQ(CMN_SUCCESS, cmn_handle_map_mock_mutex_lock_set(0));
+    ASSERT_EQ(CMN_ERR_IO, rc_pw);
+    ASSERT_EQ(CMN_SUCCESS, cmn_textbox_get_text(tb, &str_out));
+    ASSERT_STR_EQ("keep_me", str_out);
+  }
+#endif
+  ASSERT_EQ(CMN_SUCCESS, cmn_textbox_destroy(&tb));
+
+  ASSERT_EQ(CMN_SUCCESS, cmn_popup_create(&pu));
+  ASSERT_EQ(CMN_ERR_IO, cmn_popup_add_item(pu, over_item));
+  ASSERT_EQ(CMN_SUCCESS, cmn_popup_get_count(pu, &cnt));
+  ASSERT_EQ(0u, cnt);
+
+  ASSERT_EQ(CMN_SUCCESS, cmn_combo_create(&co));
+  ASSERT_EQ(CMN_ERR_IO, cmn_combo_add_item(co, over_item));
+  ASSERT_EQ(CMN_SUCCESS, cmn_combo_get_count(co, &cnt));
+  ASSERT_EQ(0u, cnt);
+
+  ASSERT_EQ(CMN_SUCCESS, cmn_listbox_create(&lb));
+  ASSERT_EQ(CMN_ERR_IO, cmn_listbox_add_item(lb, over_item));
+  ASSERT_EQ(CMN_SUCCESS, cmn_listbox_get_count(lb, &cnt));
+  ASSERT_EQ(0u, cnt);
+
+  ASSERT_EQ(CMN_SUCCESS, cmn_tableview_create(&tbl));
+  ASSERT_EQ(CMN_ERR_IO, cmn_tableview_add_column(tbl, over_item, 80));
+  ASSERT_EQ(CMN_SUCCESS, cmn_tableview_get_column_count(tbl, &cnt));
+  ASSERT_EQ(0u, cnt);
+
+  ASSERT_EQ(CMN_SUCCESS, cmn_webview_create(&wv));
+  ASSERT_EQ(CMN_SUCCESS, cmn_webview_navigate(wv, "https://first.test"));
+  ASSERT_EQ(CMN_SUCCESS, cmn_webview_navigate(wv, "https://second.test"));
+  ASSERT_EQ(CMN_ERR_IO, cmn_webview_navigate(wv, over_text));
+  ASSERT_EQ(CMN_SUCCESS, cmn_webview_get_url(wv, &str_out));
+  ASSERT_STR_EQ("https://second.test", str_out);
+  ASSERT_EQ(CMN_SUCCESS, cmn_webview_go_back(wv));
+  ASSERT_EQ(CMN_SUCCESS, cmn_webview_get_url(wv, &str_out));
+  ASSERT_STR_EQ("https://first.test", str_out);
+
+  ASSERT_EQ(CMN_SUCCESS, cmn_tabs_create(&tabs));
+  ASSERT_EQ(CMN_ERR_IO, cmn_tabs_add_tab(tabs, over_item, NULL));
+  ASSERT_EQ(CMN_SUCCESS, cmn_tabs_get_count(tabs, &cnt));
+  ASSERT_EQ(0u, cnt);
+
+  ASSERT_EQ(CMN_SUCCESS, cmn_textview_create(&tv));
+  ASSERT_EQ(CMN_SUCCESS,
+            cmn_textview_set_font(tv, "Menlo", 14.0, CMN_FONT_STYLE_BOLD));
+  ASSERT_EQ(CMN_ERR_IO,
+            cmn_textview_set_font(tv, over_item, 22.0, CMN_FONT_STYLE_ITALIC));
+  ASSERT_EQ(CMN_SUCCESS,
+            cmn_textview_get_font(tv, &str_out, &font_sz, &font_mask));
+  ASSERT_STR_EQ("Menlo", str_out);
+  ASSERT_EQ(14.0, font_sz);
+  ASSERT_EQ((uint32_t)CMN_FONT_STYLE_BOLD, font_mask);
+
+  ASSERT_EQ(CMN_SUCCESS, cmn_textview_destroy(&tv));
+  ASSERT_EQ(CMN_SUCCESS, cmn_tabs_destroy(&tabs));
+  ASSERT_EQ(CMN_SUCCESS, cmn_webview_destroy(&wv));
+  ASSERT_EQ(CMN_SUCCESS, cmn_tableview_destroy(&tbl));
+  ASSERT_EQ(CMN_SUCCESS, cmn_listbox_destroy(&lb));
+  ASSERT_EQ(CMN_SUCCESS, cmn_combo_destroy(&co));
+  ASSERT_EQ(CMN_SUCCESS, cmn_popup_destroy(&pu));
+  ASSERT_EQ(CMN_SUCCESS, cmn_handle_map_cleanup());
+  ASSERT_EQ(CMN_SUCCESS, cmn_app_destroy(&app));
+  PASS();
+}
+
+/**
  * @brief Test suite for application and widget operations.
  */
 SUITE(app_suite) {
@@ -1780,4 +1928,5 @@ SUITE(app_suite) {
   RUN_TEST(test_extended_rich_and_container_widgets);
   RUN_TEST(test_extended_widget_properties);
   RUN_TEST(test_widget_full_branch_coverage);
+  RUN_TEST(test_widget_cleanup_and_overflow_rollbacks);
 }

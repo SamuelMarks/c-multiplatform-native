@@ -1055,15 +1055,10 @@ static CMN_NO_DISCARD cmn_error_e cmn_room_create_widget_binding(
     cmn_room_widget_binding_t **out_binding) {
   cmn_room_widget_binding_t *binding = NULL;
   cmn_error_e rc;
-  cfc_error_e cfc_rc;
 
   rc = cmn_calloc(1u, sizeof(cmn_room_widget_binding_t), (void **)&binding);
   if (rc != CMN_SUCCESS) {
-    if (owned_cfc_dao != NULL) {
-      return cmn_error_combine(rc, cmn_error_map_cfc(cfc_room_dao_unobserve(
-                                       owned_cfc_dao, source_signal)));
-    }
-    return rc;
+    goto cleanup;
   }
 
   binding->meta = meta;
@@ -1076,24 +1071,25 @@ static CMN_NO_DISCARD cmn_error_e cmn_room_create_widget_binding(
   binding->row_format_fn = row_format_fn;
   binding->userdata = userdata;
 
-  cfc_rc = cfc_effect_create(cmn_room_binding_effect_cb, NULL, binding, NULL,
-                             NULL, &binding->effect);
-  if (cfc_rc != CFC_OK) {
-    if (owned_cfc_dao != NULL) {
-      return cmn_error_combine(
-          cmn_error_map_cfc(cfc_rc),
-          cmn_error_combine(cmn_error_map_cfc(cfc_room_dao_unobserve(
-                                owned_cfc_dao, source_signal)),
-                            cmn_free((void **)&binding)));
-    }
-    return cmn_error_combine(cmn_error_map_cfc(cfc_rc),
-                             cmn_free((void **)&binding));
+  rc = cmn_error_map_cfc(cfc_effect_create(
+      cmn_room_binding_effect_cb, NULL, binding, NULL, NULL, &binding->effect));
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
 
   ((cmn_widget_header_t *)binding->live_widget)->bound_widget_ref =
       &binding->live_widget;
   *out_binding = binding;
   return CMN_SUCCESS;
+
+cleanup:
+  if (owned_cfc_dao != NULL) {
+    return cmn_error_combine(
+        rc, cmn_error_combine(cmn_error_map_cfc(cfc_room_dao_unobserve(
+                                  owned_cfc_dao, source_signal)),
+                              cmn_free((void **)&binding)));
+  }
+  return cmn_error_combine(rc, cmn_free((void **)&binding));
 }
 
 /**

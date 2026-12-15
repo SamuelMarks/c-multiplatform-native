@@ -1,6 +1,7 @@
 /* clang-format off */
 #include "cmn/app.h"
 #include "cmn/memory.h"
+#include "cmn_internal.h"
 #include <emscripten.h>
 /* clang-format on */
 
@@ -103,6 +104,7 @@ cmn_error_e cmn_app_destroy(cmn_app_t **app) {
   return cmn_free((void **)app);
 }
 
+#ifndef CMN_TESTING
 /**
  * @brief Heap-allocated task payload for `emscripten_async_call`.
  */
@@ -117,18 +119,56 @@ struct web_task_payload_s {
  */
 static cmn_error_e cmn_web_async_task_adapter(void *arg) {
   struct web_task_payload_s *payload = (struct web_task_payload_s *)arg;
-  cmn_error_e rc = CMN_SUCCESS;
-  if (payload != NULL) {
-    cmn_error_e free_rc;
-    if (payload->task != NULL) {
-      rc = payload->task(payload->userdata);
-    }
-    free_rc = cmn_free((void **)&payload);
-    if (rc == CMN_SUCCESS) {
-      rc = free_rc;
-    }
+  if (payload == NULL) {
+    return CMN_SUCCESS;
   }
-  return rc;
+  if (payload->task != NULL) {
+    cmn_error_e (*task_fn)(void *) = payload->task;
+    void *ud = payload->userdata;
+    return cmn_error_combine(task_fn(ud), cmn_free((void **)&payload));
+  }
+  return cmn_free((void **)&payload);
+}
+#endif
+
+/**
+ * @brief Posts a task to the native UI thread and clears `*inout_userdata` once
+ * ownership has been transferred to synchronous execution or the native queue.
+ * @param app Non-NULL application instance.
+ * @param task Non-NULL task callback to execute on the UI thread.
+ * @param inout_userdata Non-NULL pointer to opaque user payload pointer; set to
+ * `NULL` once `task` runs or is enqueued, or left intact on enqueue failure.
+ * @return CMN_SUCCESS on success, error code otherwise.
+ */
+cmn_error_e cmn_backend_post_task_owned(cmn_app_t *app,
+                                        cmn_error_e (*task)(void *),
+                                        void **inout_userdata) {
+  void *ud;
+  if (app == NULL || task == NULL || inout_userdata == NULL) {
+    return CMN_ERR_INVAL;
+  }
+
+#ifdef CMN_TESTING
+  ud = *inout_userdata;
+  *inout_userdata = NULL;
+  return task(ud);
+#else
+  {
+    struct web_task_payload_s *payload = NULL;
+    cmn_error_e rc =
+        cmn_malloc(sizeof(struct web_task_payload_s), (void **)&payload);
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
+    ud = *inout_userdata;
+    *inout_userdata = NULL;
+    payload->task = task;
+    payload->userdata = ud;
+    emscripten_async_call((em_arg_callback_func)cmn_web_async_task_adapter,
+                          payload, 0);
+  }
+  return CMN_SUCCESS;
+#endif
 }
 
 /**
@@ -140,35 +180,6 @@ static cmn_error_e cmn_web_async_task_adapter(void *arg) {
  */
 cmn_error_e cmn_app_post_task(cmn_app_t *app, cmn_error_e (*task)(void *),
                               void *userdata) {
-  if (app == NULL || task == NULL) {
-    return CMN_ERR_INVAL;
-  }
-
-#ifdef CMN_TESTING
-  {
-    struct web_task_payload_s *payload = NULL;
-    cmn_error_e rc =
-        cmn_malloc(sizeof(struct web_task_payload_s), (void **)&payload);
-    if (rc != CMN_SUCCESS) {
-      return rc;
-    }
-    payload->task = task;
-    payload->userdata = userdata;
-    return cmn_web_async_task_adapter(payload);
-  }
-#else
-  {
-    struct web_task_payload_s *payload = NULL;
-    cmn_error_e rc =
-        cmn_malloc(sizeof(struct web_task_payload_s), (void **)&payload);
-    if (rc != CMN_SUCCESS) {
-      return rc;
-    }
-    payload->task = task;
-    payload->userdata = userdata;
-    emscripten_async_call((em_arg_callback_func)cmn_web_async_task_adapter,
-                          payload, 0);
-  }
-  return CMN_SUCCESS;
-#endif
+  void *ud = userdata;
+  return cmn_backend_post_task_owned(app, task, &ud);
 }

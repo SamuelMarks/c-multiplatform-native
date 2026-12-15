@@ -25,17 +25,7 @@ static int g_cmn_mock_textbox_get_text_fail = 0;
  * @return CMN_SUCCESS unless an unexpected internal failure occurred.
  */
 static cmn_error_e win32_check_map_rc(cmn_error_e rc) {
-  return (rc == CMN_ERR_NOMEM) ? rc : CMN_SUCCESS;
-}
-
-/**
- * @brief Combines two error codes, preserving the first failure encountered.
- * @param first Initial error code.
- * @param second Subsequent error code.
- * @return First non-success code, or CMN_SUCCESS.
- */
-static cmn_error_e win32_accum_err(cmn_error_e first, cmn_error_e second) {
-  return (first != CMN_SUCCESS) ? first : second;
+  return (rc == CMN_ERR_NOMEM || rc == CMN_ERR_IO) ? rc : CMN_SUCCESS;
 }
 
 /**
@@ -215,6 +205,7 @@ static cmn_error_e win32_paint_custom_widget(HWND hwnd, HDC hdc,
     WCHAR wurl[512];
     WCHAR wbody[1024];
     HGDIOBJ old_font = NULL;
+    cmn_error_e web_rc;
     r_bar.left = 0;
     r_bar.top = 0;
     r_bar.right = rc.right;
@@ -225,13 +216,17 @@ static cmn_error_e win32_paint_custom_widget(HWND hwnd, HDC hdc,
     if (g_win32_ui_font != NULL) {
       old_font = SelectObject(hdc, g_win32_ui_font);
     }
-    if (utf8_to_utf16((wv->url[0] != '\0') ? wv->url : "https://cmn.dev/docs",
-                      wurl, 512) != CMN_SUCCESS ||
-        utf8_to_utf16((wv->html[0] != '\0')
-                          ? wv->html
-                          : "Rendered HTML5 content inside native WebView.",
-                      wbody, 1024) != CMN_SUCCESS) {
-      return CMN_ERR_IO;
+    web_rc = utf8_to_utf16(
+        (wv->url[0] != '\0') ? wv->url : "https://cmn.dev/docs", wurl, 512);
+    if (web_rc != CMN_SUCCESS) {
+      goto cleanup_webview;
+    }
+    web_rc = utf8_to_utf16(
+        (wv->html[0] != '\0') ? wv->html
+                              : "Rendered HTML5 content inside native WebView.",
+        wbody, 1024);
+    if (web_rc != CMN_SUCCESS) {
+      goto cleanup_webview;
     }
     SetTextColor(hdc, RGB(90, 96, 108));
     TextOutW(hdc, 10, 6, wurl, (int)wcslen(wurl));
@@ -239,13 +234,17 @@ static cmn_error_e win32_paint_custom_widget(HWND hwnd, HDC hdc,
     TextOutW(hdc, 14, 38, L"cmn Embedded WebView Document", 29);
     SetTextColor(hdc, RGB(55, 62, 72));
     TextOutW(hdc, 14, 64, wbody, (int)wcslen(wbody));
+    FrameRect(hdc, &rc, border_br);
+  cleanup_webview:
     if (old_font != NULL) {
       SelectObject(hdc, old_font);
     }
-    FrameRect(hdc, &rc, border_br);
     DeleteObject(white_br);
     DeleteObject(bar_br);
     DeleteObject(border_br);
+    if (web_rc != CMN_SUCCESS) {
+      return web_rc;
+    }
   } else if (hdr->kind == CMN_WIDGET_KIND_IMAGEVIEW) {
     HBRUSH sky_br = CreateSolidBrush(RGB(46, 112, 199));
     HBRUSH grass_br = CreateSolidBrush(RGB(56, 168, 115));
@@ -331,10 +330,11 @@ static LRESULT CALLBACK cmn_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam,
       PAINTSTRUCT ps;
       HDC hdc = BeginPaint(hwnd, &ps);
       cmn_error_e rc = win32_paint_custom_widget(hwnd, hdc, hdr);
-      EndPaint(hwnd, &ps);
       if (rc != CMN_SUCCESS) {
+        EndPaint(hwnd, &ps);
         return (LRESULT)rc;
       }
+      EndPaint(hwnd, &ps);
       return 0;
     }
   } else if (msg == WM_PRINTCLIENT) {
@@ -357,17 +357,19 @@ static LRESULT CALLBACK cmn_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam,
       if (wmId >= 100 && wmId < 100 + MAX_BUTTONS) {
         cmn_button_t *btn = g_button_map[wmId - 100];
         if (btn && btn->on_click) {
-          if (btn->on_click(btn->userdata) != CMN_SUCCESS) {
-            return 0;
+          cmn_error_e rc = btn->on_click(btn->userdata);
+          if (rc != CMN_SUCCESS) {
+            return (rc == CMN_SUCCESS) ? (LRESULT)rc : 0;
           }
         }
       }
     } else if (wmEvent == 0) {
       if (wmId >= 1000 && wmId < 1000 + MAX_MENU_ITEMS) {
         if (g_menu_item_map[wmId - 1000].on_click) {
-          if (g_menu_item_map[wmId - 1000].on_click(
-                  g_menu_item_map[wmId - 1000].userdata) != CMN_SUCCESS) {
-            return 0;
+          cmn_error_e rc = g_menu_item_map[wmId - 1000].on_click(
+              g_menu_item_map[wmId - 1000].userdata);
+          if (rc != CMN_SUCCESS) {
+            return (rc == CMN_SUCCESS) ? (LRESULT)rc : 0;
           }
         }
       }
@@ -497,23 +499,30 @@ static cmn_error_e win32_write_png_chunk(HANDLE hFile, const char type[4],
   uint32_t crc = 0;
   DWORD written = 0;
   cmn_error_e rc;
+  cmn_error_e crc_rc;
   cmn_error_e be_rc;
 
   rc = win32_be32(len_buf, len);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
   WriteFile(hFile, len_buf, 4, &written, NULL);
 
-  if (cmn_malloc((size_t)len + 4u, (void **)&crc_input) == CMN_SUCCESS) {
-    cmn_error_e crc_rc;
-    cmn_error_e free_rc;
-    memcpy(crc_input, type, 4);
-    if (len > 0 && data != NULL) {
-      memcpy(crc_input + 4, data, (size_t)len);
-    }
-    crc_rc = win32_crc32(crc_input, (size_t)len + 4u, &crc);
-    free_rc = cmn_free((void **)&crc_input);
-    if (rc == CMN_SUCCESS) {
-      rc = (crc_rc != CMN_SUCCESS) ? crc_rc : free_rc;
-    }
+  rc = cmn_malloc((size_t)len + 4u, (void **)&crc_input);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  memcpy(crc_input, type, 4);
+  if (len > 0 && data != NULL) {
+    memcpy(crc_input + 4, data, (size_t)len);
+  }
+  crc_rc = win32_crc32(crc_input, (size_t)len + 4u, &crc);
+  if (crc_rc != CMN_SUCCESS) {
+    return cmn_error_combine(crc_rc, cmn_free((void **)&crc_input));
+  }
+  rc = cmn_free((void **)&crc_input);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
 
   WriteFile(hFile, type, 4, &written, NULL);
@@ -521,8 +530,11 @@ static cmn_error_e win32_write_png_chunk(HANDLE hFile, const char type[4],
     WriteFile(hFile, data, len, &written, NULL);
   }
   be_rc = win32_be32(crc_buf, crc);
+  if (be_rc != CMN_SUCCESS) {
+    return be_rc;
+  }
   WriteFile(hFile, crc_buf, 4, &written, NULL);
-  return (rc != CMN_SUCCESS) ? rc : be_rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -534,14 +546,15 @@ static cmn_error_e win32_write_png_chunk(HANDLE hFile, const char type[4],
 cmn_error_e cmn_automation_capture_screenshot(cmn_window_t *win,
                                               const char *out_filepath) {
   static const unsigned char png_sig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
-  HDC hWindowDC;
-  HDC hMemoryDC;
-  HBITMAP hBitmap;
+  HDC hWindowDC = NULL;
+  HDC hMemoryDC = NULL;
+  HBITMAP hBitmap = NULL;
+  HGDIOBJ hOldBmp = NULL;
   RECT rect = {0, 0, 480, 360};
   int width, height;
   BITMAPINFOHEADER bi;
   DWORD dwBmpSize;
-  HANDLE hFile;
+  HANDLE hFile = INVALID_HANDLE_VALUE;
   DWORD dwBytesWritten;
   unsigned char *lpbitmap = NULL;
   unsigned char *raw_scanlines = NULL;
@@ -561,6 +574,7 @@ cmn_error_e cmn_automation_capture_screenshot(cmn_window_t *win,
   size_t i;
   MSG msg;
   WCHAR wpath[1024];
+  cmn_error_e rc = CMN_SUCCESS;
 
   if (win == NULL || out_filepath == NULL || out_filepath[0] == '\0') {
     return CMN_ERR_INVAL;
@@ -607,7 +621,9 @@ cmn_error_e cmn_automation_capture_screenshot(cmn_window_t *win,
   hWindowDC = GetDC(NULL);
   hMemoryDC = CreateCompatibleDC(hWindowDC);
   hBitmap = CreateCompatibleBitmap(hWindowDC, width, height);
-  SelectObject(hMemoryDC, hBitmap);
+  if (hMemoryDC != NULL && hBitmap != NULL) {
+    hOldBmp = SelectObject(hMemoryDC, hBitmap);
+  }
 
   if (!BitBlt(hMemoryDC, 0, 0, width, height, hWindowDC, rect.left, rect.top,
               SRCCOPY)) {
@@ -691,31 +707,23 @@ cmn_error_e cmn_automation_capture_screenshot(cmn_window_t *win,
 
   dwBmpSize = (DWORD)(width * 4 * height);
 
-  if (cmn_calloc(1, dwBmpSize, (void **)&lpbitmap) != CMN_SUCCESS) {
-    DeleteObject(hBitmap);
-    DeleteDC(hMemoryDC);
-    ReleaseDC(NULL, hWindowDC);
-    return CMN_ERR_NOMEM;
+  rc = cmn_calloc(1, dwBmpSize, (void **)&lpbitmap);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
 
   GetDIBits(hWindowDC, hBitmap, 0, (UINT)height, lpbitmap, (BITMAPINFO *)&bi,
             DIB_RGB_COLORS);
 
-  if (utf8_to_utf16(out_filepath, wpath, 1024) != CMN_SUCCESS) {
-    cmn_error_e free_rc = cmn_free((void **)&lpbitmap);
-    DeleteObject(hBitmap);
-    DeleteDC(hMemoryDC);
-    ReleaseDC(NULL, hWindowDC);
-    return free_rc != CMN_SUCCESS ? free_rc : CMN_ERR_INVAL;
+  rc = utf8_to_utf16(out_filepath, wpath, 1024);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
   hFile = CreateFileW(wpath, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
                       FILE_ATTRIBUTE_NORMAL, NULL);
   if (hFile == INVALID_HANDLE_VALUE) {
-    cmn_error_e free_rc = cmn_free((void **)&lpbitmap);
-    DeleteObject(hBitmap);
-    DeleteDC(hMemoryDC);
-    ReleaseDC(NULL, hWindowDC);
-    return free_rc != CMN_SUCCESS ? free_rc : CMN_ERR_IO;
+    rc = CMN_ERR_IO;
+    goto cleanup;
   }
 
   row_bytes = (size_t)width * 4u + 1u;
@@ -723,89 +731,114 @@ cmn_error_e cmn_automation_capture_screenshot(cmn_window_t *win,
   num_blocks = (raw_size + 65534u) / 65535u;
   zlib_size = 2u + num_blocks * 5u + raw_size + 4u;
 
-  {
-    cmn_error_e png_rc = CMN_SUCCESS;
-    if (cmn_malloc(raw_size, (void **)&raw_scanlines) == CMN_SUCCESS &&
-        cmn_malloc(zlib_size, (void **)&zlib_stream) == CMN_SUCCESS) {
-      for (y = 0; y < height; ++y) {
-        size_t dst_off = (size_t)y * row_bytes;
-        size_t src_off = (size_t)y * (size_t)width * 4u;
-        raw_scanlines[dst_off] = 0;
-        for (x = 0; x < width; ++x) {
-          size_t px = src_off + (size_t)x * 4u;
-          size_t dx = dst_off + 1u + (size_t)x * 4u;
-          raw_scanlines[dx + 0] = lpbitmap[px + 2];
-          raw_scanlines[dx + 1] = lpbitmap[px + 1];
-          raw_scanlines[dx + 2] = lpbitmap[px + 0];
-          raw_scanlines[dx + 3] = 255u;
-        }
-      }
-
-      for (i = 0; i < raw_size; ++i) {
-        s1 = (s1 + raw_scanlines[i]) % 65521u;
-        s2 = (s2 + s1) % 65521u;
-      }
-      adler = (s2 << 16) | s1;
-
-      zlib_stream[0] = 0x78u;
-      zlib_stream[1] = 0x01u;
-      zpos = 2u;
-      offset = 0u;
-      while (offset < raw_size) {
-        size_t chunk = raw_size - offset;
-        unsigned char bfinal = 0u;
-        uint16_t len16;
-        uint16_t nlen16;
-        if (chunk > 65535u) {
-          chunk = 65535u;
-        }
-        if (offset + chunk >= raw_size) {
-          bfinal = 1u;
-        }
-        len16 = (uint16_t)chunk;
-        nlen16 = (uint16_t)(~len16);
-        zlib_stream[zpos++] = bfinal;
-        zlib_stream[zpos++] = (unsigned char)(len16 & 0xFFu);
-        zlib_stream[zpos++] = (unsigned char)((len16 >> 8) & 0xFFu);
-        zlib_stream[zpos++] = (unsigned char)(nlen16 & 0xFFu);
-        zlib_stream[zpos++] = (unsigned char)((nlen16 >> 8) & 0xFFu);
-        memcpy(zlib_stream + zpos, raw_scanlines + offset, chunk);
-        zpos += chunk;
-        offset += chunk;
-      }
-      png_rc = win32_accum_err(png_rc, win32_be32(zlib_stream + zpos, adler));
-      zpos += 4u;
-
-      WriteFile(hFile, png_sig, 8, &dwBytesWritten, NULL);
-      png_rc = win32_accum_err(png_rc, win32_be32(ihdr, (uint32_t)width));
-      png_rc = win32_accum_err(png_rc, win32_be32(ihdr + 4, (uint32_t)height));
-      ihdr[8] = 8u;
-      ihdr[9] = 6u;
-      ihdr[10] = 0u;
-      ihdr[11] = 0u;
-      ihdr[12] = 0u;
-      png_rc = win32_accum_err(png_rc,
-                               win32_write_png_chunk(hFile, "IHDR", ihdr, 13u));
-      png_rc = win32_accum_err(
-          png_rc,
-          win32_write_png_chunk(hFile, "IDAT", zlib_stream, (uint32_t)zpos));
-      png_rc = win32_accum_err(png_rc,
-                               win32_write_png_chunk(hFile, "IEND", NULL, 0u));
-    }
-
-    if (zlib_stream != NULL) {
-      png_rc = win32_accum_err(png_rc, cmn_free((void **)&zlib_stream));
-    }
-    if (raw_scanlines != NULL) {
-      png_rc = win32_accum_err(png_rc, cmn_free((void **)&raw_scanlines));
-    }
-    CloseHandle(hFile);
-    DeleteObject(hBitmap);
-    DeleteDC(hMemoryDC);
-    ReleaseDC(NULL, hWindowDC);
-
-    return win32_accum_err(png_rc, cmn_free((void **)&lpbitmap));
+  rc = cmn_malloc(raw_size, (void **)&raw_scanlines);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
+  rc = cmn_malloc(zlib_size, (void **)&zlib_stream);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
+
+  for (y = 0; y < height; ++y) {
+    size_t dst_off = (size_t)y * row_bytes;
+    size_t src_off = (size_t)y * (size_t)width * 4u;
+    raw_scanlines[dst_off] = 0;
+    for (x = 0; x < width; ++x) {
+      size_t px = src_off + (size_t)x * 4u;
+      size_t dx = dst_off + 1u + (size_t)x * 4u;
+      raw_scanlines[dx + 0] = lpbitmap[px + 2];
+      raw_scanlines[dx + 1] = lpbitmap[px + 1];
+      raw_scanlines[dx + 2] = lpbitmap[px + 0];
+      raw_scanlines[dx + 3] = 255u;
+    }
+  }
+
+  for (i = 0; i < raw_size; ++i) {
+    s1 = (s1 + raw_scanlines[i]) % 65521u;
+    s2 = (s2 + s1) % 65521u;
+  }
+  adler = (s2 << 16) | s1;
+
+  zlib_stream[0] = 0x78u;
+  zlib_stream[1] = 0x01u;
+  zpos = 2u;
+  offset = 0u;
+  while (offset < raw_size) {
+    size_t chunk = raw_size - offset;
+    unsigned char bfinal = 0u;
+    uint16_t len16;
+    uint16_t nlen16;
+    if (chunk > 65535u) {
+      chunk = 65535u;
+    }
+    if (offset + chunk >= raw_size) {
+      bfinal = 1u;
+    }
+    len16 = (uint16_t)chunk;
+    nlen16 = (uint16_t)(~len16);
+    zlib_stream[zpos++] = bfinal;
+    zlib_stream[zpos++] = (unsigned char)(len16 & 0xFFu);
+    zlib_stream[zpos++] = (unsigned char)((len16 >> 8) & 0xFFu);
+    zlib_stream[zpos++] = (unsigned char)(nlen16 & 0xFFu);
+    zlib_stream[zpos++] = (unsigned char)((nlen16 >> 8) & 0xFFu);
+    memcpy(zlib_stream + zpos, raw_scanlines + offset, chunk);
+    zpos += chunk;
+    offset += chunk;
+  }
+  rc = win32_be32(zlib_stream + zpos, adler);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
+  zpos += 4u;
+
+  WriteFile(hFile, png_sig, 8, &dwBytesWritten, NULL);
+  rc = win32_be32(ihdr, (uint32_t)width);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
+  rc = win32_be32(ihdr + 4, (uint32_t)height);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
+  ihdr[8] = 8u;
+  ihdr[9] = 6u;
+  ihdr[10] = 0u;
+  ihdr[11] = 0u;
+  ihdr[12] = 0u;
+  rc = win32_write_png_chunk(hFile, "IHDR", ihdr, 13u);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
+  rc = win32_write_png_chunk(hFile, "IDAT", zlib_stream, (uint32_t)zpos);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
+  rc = win32_write_png_chunk(hFile, "IEND", NULL, 0u);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
+
+cleanup:
+  if (hFile != INVALID_HANDLE_VALUE) {
+    CloseHandle(hFile);
+  }
+  if (hMemoryDC != NULL && hOldBmp != NULL) {
+    SelectObject(hMemoryDC, hOldBmp);
+  }
+  if (hBitmap != NULL) {
+    DeleteObject(hBitmap);
+  }
+  if (hMemoryDC != NULL) {
+    DeleteDC(hMemoryDC);
+  }
+  if (hWindowDC != NULL) {
+    ReleaseDC(NULL, hWindowDC);
+  }
+  return cmn_error_combine(
+      rc, cmn_error_combine(cmn_free((void **)&zlib_stream),
+                            cmn_error_combine(cmn_free((void **)&raw_scanlines),
+                                              cmn_free((void **)&lpbitmap))));
 }
 
 /**
@@ -821,6 +854,7 @@ cmn_error_e cmn_window_create(cmn_app_t *app, cmn_window_t **out_window) {
   if (app == NULL || out_window == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_window = NULL;
 
   rc = cmn_calloc(1, sizeof(cmn_window_t), (void **)&win);
   if (rc != CMN_SUCCESS) {
@@ -830,20 +864,30 @@ cmn_error_e cmn_window_create(cmn_app_t *app, cmn_window_t **out_window) {
   rc = cmn_widget_header_init(&win->base, CMN_WIDGET_KIND_WINDOW,
                               destroy_window_adapter);
   if (rc != CMN_SUCCESS) {
-    return rc;
+    goto cleanup;
   }
   rc = register_window_class();
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   win->hwnd =
       CreateWindowExW(0, CMN_WND_CLASS, L"", WS_OVERLAPPEDWINDOW, 120, 90, 480,
                       360, NULL, NULL, GetModuleHandle(NULL), NULL);
-  if (rc != CMN_SUCCESS) {
-    return rc;
-  }
   rc = win32_check_map_rc(cmn_handle_map_add((void *)win->hwnd, win));
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   *out_window = win;
-  return rc;
+  return CMN_SUCCESS;
+
+cleanup:
+  if (win->hwnd != NULL) {
+    DestroyWindow(win->hwnd);
+    win->hwnd = NULL;
+  }
+  return cmn_error_combine(rc, cmn_free((void **)&win));
 }
 
 /**
@@ -859,8 +903,11 @@ cmn_error_e cmn_window_set_title(cmn_window_t *window, const char *title) {
     return CMN_ERR_INVAL;
   }
   rc = utf8_to_utf16(title, wtitle, 256);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
   SetWindowTextW(window->hwnd, wtitle);
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -937,16 +984,22 @@ static cmn_error_e win32_apply_layout_tree(HWND hWin, void *node, int offset_x,
       cmn_rect_t r = flex->children[i].computed_rect;
       rc = win32_apply_layout_tree(hWin, flex->children[i].widget,
                                    offset_x + r.x, offset_y + r.y);
+      if (rc != CMN_SUCCESS) {
+        return rc;
+      }
     }
-    return rc;
+    return CMN_SUCCESS;
   } else if (kind == CMN_WIDGET_KIND_GRID) {
     cmn_grid_t *grid = (cmn_grid_t *)node;
     for (i = 0; i < grid->child_count; ++i) {
       cmn_rect_t r = grid->children[i].computed_rect;
       rc = win32_apply_layout_tree(hWin, grid->children[i].widget,
                                    offset_x + r.x, offset_y + r.y);
+      if (rc != CMN_SUCCESS) {
+        return rc;
+      }
     }
-    return rc;
+    return CMN_SUCCESS;
   } else {
     HWND hChild = NULL;
     cmn_rect_t r = ((cmn_widget_header_t *)node)->bounds;
@@ -958,6 +1011,9 @@ static cmn_error_e win32_apply_layout_tree(HWND hWin, void *node, int offset_x,
                     : h;
 
     rc = win32_resolve_widget_hwnd(node, kind, &hChild);
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
 
     if (hChild != NULL) {
       LONG_PTR style = GetWindowLongPtrW(hChild, GWL_STYLE);
@@ -971,12 +1027,15 @@ static cmn_error_e win32_apply_layout_tree(HWND hWin, void *node, int offset_x,
                    SWP_NOZORDER | SWP_SHOWWINDOW | SWP_FRAMECHANGED);
       if (kind >= CMN_WIDGET_KIND_CHECKBOX) {
         rc = cmn_backend_widget_sync((cmn_widget_header_t *)node);
+        if (rc != CMN_SUCCESS) {
+          return rc;
+        }
       }
       InvalidateRect(hChild, NULL, TRUE);
       UpdateWindow(hChild);
     }
   }
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -985,7 +1044,7 @@ static cmn_error_e win32_apply_layout_tree(HWND hWin, void *node, int offset_x,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_window_show(cmn_window_t *window) {
-  cmn_error_e rc = CMN_SUCCESS;
+  cmn_error_e rc;
   if (window == NULL) {
     return CMN_ERR_INVAL;
   }
@@ -1005,9 +1064,12 @@ cmn_error_e cmn_window_show(cmn_window_t *window) {
     SetWindowPos(window->hwnd, NULL, 120, 90, wrc.right - wrc.left,
                  wrc.bottom - wrc.top, SWP_NOZORDER);
     rc = win32_apply_layout_tree(window->hwnd, window->base.layout_root, 0, 0);
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
   }
   ShowWindow(window->hwnd, SW_SHOW);
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -1167,13 +1229,16 @@ cmn_error_e cmn_window_get_dpi_scale(cmn_window_t *window, float *out_scale) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_window_destroy(cmn_window_t **window) {
-  cmn_error_e rc;
+  HWND hwnd;
   if (window == NULL || *window == NULL) {
     return CMN_ERR_INVAL;
   }
-  rc = win32_check_map_rc(cmn_handle_map_remove((void *)(*window)->hwnd));
-  DestroyWindow((*window)->hwnd);
-  return win32_accum_err(rc, cmn_free((void **)window));
+  hwnd = (*window)->hwnd;
+  (*window)->hwnd = NULL;
+  DestroyWindow(hwnd);
+  return cmn_error_combine(
+      win32_check_map_rc(cmn_handle_map_remove((void *)hwnd)),
+      cmn_free((void **)window));
 }
 
 /**
@@ -1200,16 +1265,21 @@ cmn_error_e cmn_message_box_show(const char *title, const char *msg) {
   WCHAR wtitle[256];
   WCHAR wmsg[1024];
   cmn_error_e rc;
-  cmn_error_e msg_rc;
   if (title == NULL || msg == NULL) {
     return CMN_ERR_INVAL;
   }
   rc = utf8_to_utf16(title, wtitle, 256);
-  msg_rc = utf8_to_utf16(msg, wmsg, 1024);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  rc = utf8_to_utf16(msg, wmsg, 1024);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
 #ifndef CMN_TESTING
   MessageBoxW(NULL, wmsg, wtitle, MB_OK);
 #endif
-  return (rc != CMN_SUCCESS) ? rc : msg_rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -1233,34 +1303,11 @@ cmn_error_e cmn_widget_set_parent(void *parent, void *child) {
 
   rc = cmn_widget_get_kind(parent, &parent_kind);
   if (rc != CMN_SUCCESS) {
-    return CMN_ERR_INVAL;
+    return rc;
   }
   rc = cmn_widget_get_kind(child, &child_kind);
   if (rc != CMN_SUCCESS) {
-    return CMN_ERR_INVAL;
-  }
-
-  switch (parent_kind) {
-  case CMN_WIDGET_KIND_WINDOW:
-    hParent = ((cmn_window_t *)parent)->hwnd;
-    child_idx = ((cmn_window_t *)parent)->child_count++;
-    break;
-  case CMN_WIDGET_KIND_VBOX:
-    hParent = ((cmn_vbox_t *)parent)->hwnd;
-    child_idx = ((cmn_vbox_t *)parent)->child_count++;
-    break;
-  case CMN_WIDGET_KIND_HBOX:
-    hParent = ((cmn_hbox_t *)parent)->hwnd;
-    child_idx = ((cmn_hbox_t *)parent)->child_count++;
-    break;
-  case CMN_WIDGET_KIND_FLEX:
-  case CMN_WIDGET_KIND_GRID:
-    break;
-  case CMN_WIDGET_KIND_PANEL:
-    hParent = (HWND)((cmn_widget_header_t *)parent)->native_handle;
-    break;
-  default:
-    return CMN_ERR_INVAL;
+    return rc;
   }
 
   switch (child_kind) {
@@ -1294,6 +1341,29 @@ cmn_error_e cmn_widget_set_parent(void *parent, void *child) {
     }
     hChild = (HWND)((cmn_widget_header_t *)child)->native_handle;
     break;
+  }
+
+  switch (parent_kind) {
+  case CMN_WIDGET_KIND_WINDOW:
+    hParent = ((cmn_window_t *)parent)->hwnd;
+    child_idx = ((cmn_window_t *)parent)->child_count++;
+    break;
+  case CMN_WIDGET_KIND_VBOX:
+    hParent = ((cmn_vbox_t *)parent)->hwnd;
+    child_idx = ((cmn_vbox_t *)parent)->child_count++;
+    break;
+  case CMN_WIDGET_KIND_HBOX:
+    hParent = ((cmn_hbox_t *)parent)->hwnd;
+    child_idx = ((cmn_hbox_t *)parent)->child_count++;
+    break;
+  case CMN_WIDGET_KIND_FLEX:
+  case CMN_WIDGET_KIND_GRID:
+    break;
+  case CMN_WIDGET_KIND_PANEL:
+    hParent = (HWND)((cmn_widget_header_t *)parent)->native_handle;
+    break;
+  default:
+    return CMN_ERR_INVAL;
   }
 
   if (hParent == NULL || hChild == NULL) {
@@ -1337,6 +1407,7 @@ cmn_error_e cmn_button_create(cmn_button_t **out_button) {
   if (out_button == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_button = NULL;
   rc = cmn_calloc(1, sizeof(cmn_button_t), (void **)&btn);
   if (rc != CMN_SUCCESS) {
     return rc;
@@ -1344,6 +1415,13 @@ cmn_error_e cmn_button_create(cmn_button_t **out_button) {
 
   rc = cmn_widget_header_init(&btn->base, CMN_WIDGET_KIND_BUTTON,
                               destroy_button_adapter);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
+  rc = register_window_class();
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   for (i = 0; i < MAX_BUTTONS; ++i) {
     if (g_button_map[i] == NULL) {
@@ -1354,20 +1432,27 @@ cmn_error_e cmn_button_create(cmn_button_t **out_button) {
   }
   btn->cmd_id = (slot >= 0) ? (100 + slot) : 0;
 
-  if (rc == CMN_SUCCESS) {
-    rc = register_window_class();
-  }
   btn->hwnd = CreateWindowExW(
       0, L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 0, 0, 100, 30,
       g_win32_parking_hwnd, (HMENU)(intptr_t)btn->cmd_id, GetModuleHandle(NULL),
       NULL);
-  if (rc != CMN_SUCCESS) {
-    return rc;
-  }
   rc = win32_check_map_rc(cmn_handle_map_add((void *)btn->hwnd, btn));
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   *out_button = btn;
-  return rc;
+  return CMN_SUCCESS;
+
+cleanup:
+  if (slot >= 0) {
+    g_button_map[slot] = NULL;
+  }
+  if (btn->hwnd != NULL) {
+    DestroyWindow(btn->hwnd);
+    btn->hwnd = NULL;
+  }
+  return cmn_error_combine(rc, cmn_free((void **)&btn));
 }
 
 /**
@@ -1383,8 +1468,11 @@ cmn_error_e cmn_button_set_text(cmn_button_t *button, const char *text) {
     return CMN_ERR_INVAL;
   }
   rc = utf8_to_utf16(text, wtext, 256);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
   SetWindowTextW(button->hwnd, wtext);
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -1426,16 +1514,19 @@ cmn_error_e cmn_button_trigger_click(cmn_button_t *button) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_button_destroy(cmn_button_t **button) {
-  cmn_error_e rc;
+  HWND hwnd;
   if (button == NULL || *button == NULL) {
     return CMN_ERR_INVAL;
   }
   if ((*button)->cmd_id >= 100 && (*button)->cmd_id < 100 + MAX_BUTTONS) {
     g_button_map[(*button)->cmd_id - 100] = NULL;
   }
-  rc = win32_check_map_rc(cmn_handle_map_remove((void *)(*button)->hwnd));
-  DestroyWindow((*button)->hwnd);
-  return win32_accum_err(rc, cmn_free((void **)button));
+  hwnd = (*button)->hwnd;
+  (*button)->hwnd = NULL;
+  DestroyWindow(hwnd);
+  return cmn_error_combine(
+      win32_check_map_rc(cmn_handle_map_remove((void *)hwnd)),
+      cmn_free((void **)button));
 }
 
 /* --- Label --- */
@@ -1452,6 +1543,7 @@ cmn_error_e cmn_label_create(cmn_label_t **out_label) {
   if (out_label == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_label = NULL;
   rc = cmn_calloc(1, sizeof(cmn_label_t), (void **)&lbl);
   if (rc != CMN_SUCCESS) {
     return rc;
@@ -1459,20 +1551,30 @@ cmn_error_e cmn_label_create(cmn_label_t **out_label) {
 
   rc = cmn_widget_header_init(&lbl->base, CMN_WIDGET_KIND_LABEL,
                               destroy_label_adapter);
-
-  if (rc == CMN_SUCCESS) {
-    rc = register_window_class();
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
+  rc = register_window_class();
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
   lbl->hwnd = CreateWindowExW(
       0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_LEFT | SS_NOPREFIX, 0, 0,
       100, 30, g_win32_parking_hwnd, NULL, GetModuleHandle(NULL), NULL);
-  if (rc != CMN_SUCCESS) {
-    return rc;
-  }
   rc = win32_check_map_rc(cmn_handle_map_add((void *)lbl->hwnd, lbl));
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   *out_label = lbl;
-  return rc;
+  return CMN_SUCCESS;
+
+cleanup:
+  if (lbl->hwnd != NULL) {
+    DestroyWindow(lbl->hwnd);
+    lbl->hwnd = NULL;
+  }
+  return cmn_error_combine(rc, cmn_free((void **)&lbl));
 }
 
 /**
@@ -1488,8 +1590,11 @@ cmn_error_e cmn_label_set_text(cmn_label_t *label, const char *text) {
     return CMN_ERR_INVAL;
   }
   rc = utf8_to_utf16(text, wtext, 256);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
   SetWindowTextW(label->hwnd, wtext);
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -1498,13 +1603,16 @@ cmn_error_e cmn_label_set_text(cmn_label_t *label, const char *text) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_label_destroy(cmn_label_t **label) {
-  cmn_error_e rc;
+  HWND hwnd;
   if (label == NULL || *label == NULL) {
     return CMN_ERR_INVAL;
   }
-  rc = win32_check_map_rc(cmn_handle_map_remove((void *)(*label)->hwnd));
-  DestroyWindow((*label)->hwnd);
-  return win32_accum_err(rc, cmn_free((void **)label));
+  hwnd = (*label)->hwnd;
+  (*label)->hwnd = NULL;
+  DestroyWindow(hwnd);
+  return cmn_error_combine(
+      win32_check_map_rc(cmn_handle_map_remove((void *)hwnd)),
+      cmn_free((void **)label));
 }
 
 /* --- TextBox --- */
@@ -1521,6 +1629,7 @@ cmn_error_e cmn_textbox_create(cmn_textbox_t **out_textbox) {
   if (out_textbox == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_textbox = NULL;
   rc = cmn_calloc(1, sizeof(cmn_textbox_t), (void **)&tb);
   if (rc != CMN_SUCCESS) {
     return rc;
@@ -1528,20 +1637,30 @@ cmn_error_e cmn_textbox_create(cmn_textbox_t **out_textbox) {
 
   rc = cmn_widget_header_init(&tb->base, CMN_WIDGET_KIND_TEXTBOX,
                               destroy_textbox_adapter);
-
-  if (rc == CMN_SUCCESS) {
-    rc = register_window_class();
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
+  rc = register_window_class();
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
   tb->hwnd = CreateWindowExW(
       0, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL, 0, 0,
       100, 30, g_win32_parking_hwnd, NULL, GetModuleHandle(NULL), NULL);
-  if (rc != CMN_SUCCESS) {
-    return rc;
-  }
   rc = win32_check_map_rc(cmn_handle_map_add((void *)tb->hwnd, tb));
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   *out_textbox = tb;
-  return rc;
+  return CMN_SUCCESS;
+
+cleanup:
+  if (tb->hwnd != NULL) {
+    DestroyWindow(tb->hwnd);
+    tb->hwnd = NULL;
+  }
+  return cmn_error_combine(rc, cmn_free((void **)&tb));
 }
 
 /**
@@ -1552,20 +1671,18 @@ cmn_error_e cmn_textbox_create(cmn_textbox_t **out_textbox) {
  */
 cmn_error_e cmn_textbox_set_text(cmn_textbox_t *textbox, const char *text) {
   cmn_error_e rc;
-  cmn_error_e cp_rc;
   WCHAR wtext[256];
   if (textbox == NULL || text == NULL) {
     return CMN_ERR_INVAL;
   }
   rc = utf8_to_utf16(text, wtext, 256);
-  if (textbox->hwnd) {
-    SetWindowTextW(textbox->hwnd, wtext);
-  }
-  cp_rc = cmn_strcpy_s(textbox->text_cache, sizeof(textbox->text_cache), text);
   if (rc != CMN_SUCCESS) {
     return rc;
   }
-  return cp_rc;
+  if (textbox->hwnd) {
+    SetWindowTextW(textbox->hwnd, wtext);
+  }
+  return cmn_strcpy_s(textbox->text_cache, sizeof(textbox->text_cache), text);
 }
 
 /**
@@ -1601,7 +1718,7 @@ cmn_error_e cmn_textbox_set_password(cmn_textbox_t *textbox, int is_password) {
  */
 cmn_error_e cmn_textbox_get_text(cmn_textbox_t *textbox,
                                  const char **out_text) {
-  cmn_error_e rc = CMN_SUCCESS;
+  cmn_error_e rc;
   if (g_cmn_mock_textbox_get_text_fail) {
     return CMN_ERR_IO;
   }
@@ -1614,10 +1731,13 @@ cmn_error_e cmn_textbox_get_text(cmn_textbox_t *textbox,
     WCHAR wtext[1024];
     GetWindowTextW(textbox->hwnd, wtext, 1024);
     rc = utf16_to_utf8(wtext, textbox->text_cache, sizeof(textbox->text_cache));
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
   }
 
   *out_text = textbox->text_cache;
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -1626,13 +1746,16 @@ cmn_error_e cmn_textbox_get_text(cmn_textbox_t *textbox,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_textbox_destroy(cmn_textbox_t **textbox) {
-  cmn_error_e rc;
+  HWND hwnd;
   if (textbox == NULL || *textbox == NULL) {
     return CMN_ERR_INVAL;
   }
-  rc = win32_check_map_rc(cmn_handle_map_remove((void *)(*textbox)->hwnd));
-  DestroyWindow((*textbox)->hwnd);
-  return win32_accum_err(rc, cmn_free((void **)textbox));
+  hwnd = (*textbox)->hwnd;
+  (*textbox)->hwnd = NULL;
+  DestroyWindow(hwnd);
+  return cmn_error_combine(
+      win32_check_map_rc(cmn_handle_map_remove((void *)hwnd)),
+      cmn_free((void **)textbox));
 }
 
 /* --- TextView --- */
@@ -1662,6 +1785,7 @@ cmn_error_e cmn_textview_create(cmn_textview_t **out_textview) {
   if (out_textview == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_textview = NULL;
   rc = cmn_calloc(1, sizeof(cmn_textview_t), (void **)&tv);
   if (rc != CMN_SUCCESS) {
     return rc;
@@ -1669,22 +1793,32 @@ cmn_error_e cmn_textview_create(cmn_textview_t **out_textview) {
 
   rc = cmn_widget_header_init(&tv->base, CMN_WIDGET_KIND_TEXTVIEW,
                               destroy_textview_adapter);
-
-  if (rc == CMN_SUCCESS) {
-    rc = register_window_class();
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
+  rc = register_window_class();
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
   tv->hwnd = CreateWindowExW(0, L"EDIT", L"",
                              WS_CHILD | WS_VISIBLE | WS_BORDER | ES_MULTILINE |
                                  WS_VSCROLL | ES_AUTOVSCROLL | ES_READONLY,
                              0, 0, 100, 100, g_win32_parking_hwnd, NULL,
                              GetModuleHandle(NULL), NULL);
-  if (rc != CMN_SUCCESS) {
-    return rc;
-  }
   rc = win32_check_map_rc(cmn_handle_map_add((void *)tv->hwnd, tv));
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   *out_textview = tv;
-  return rc;
+  return CMN_SUCCESS;
+
+cleanup:
+  if (tv->hwnd != NULL) {
+    DestroyWindow(tv->hwnd);
+    tv->hwnd = NULL;
+  }
+  return cmn_error_combine(rc, cmn_free((void **)&tv));
 }
 
 /**
@@ -1695,21 +1829,18 @@ cmn_error_e cmn_textview_create(cmn_textview_t **out_textview) {
  */
 cmn_error_e cmn_textview_set_text(cmn_textview_t *textview, const char *text) {
   cmn_error_e rc;
-  cmn_error_e cp_rc;
   WCHAR wtext[4096];
   if (textview == NULL || text == NULL) {
     return CMN_ERR_INVAL;
   }
   rc = utf8_to_utf16(text, wtext, 4096);
-  if (textview->hwnd) {
-    SetWindowTextW(textview->hwnd, wtext);
-  }
-  cp_rc =
-      cmn_strcpy_s(textview->text_cache, sizeof(textview->text_cache), text);
   if (rc != CMN_SUCCESS) {
     return rc;
   }
-  return cp_rc;
+  if (textview->hwnd) {
+    SetWindowTextW(textview->hwnd, wtext);
+  }
+  return cmn_strcpy_s(textview->text_cache, sizeof(textview->text_cache), text);
 }
 
 /**
@@ -1726,8 +1857,7 @@ cmn_error_e cmn_textview_append_text(cmn_textview_t *textview,
   size_t add_len;
   size_t i;
   size_t j = 0;
-  cmn_error_e rc = CMN_SUCCESS;
-  cmn_error_e u_rc;
+  cmn_error_e rc;
   if (textview == NULL || text == NULL) {
     return CMN_ERR_INVAL;
   }
@@ -1737,6 +1867,9 @@ cmn_error_e cmn_textview_append_text(cmn_textview_t *textview,
   if (cur_len + add_len + 1 < sizeof(textview->text_cache)) {
     rc = cmn_strcpy_s(textview->text_cache + cur_len,
                       sizeof(textview->text_cache) - cur_len, text);
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
   }
 
   for (i = 0; textview->text_cache[i] != '\0' && j + 2 < sizeof(crlf_buf);
@@ -1749,11 +1882,14 @@ cmn_error_e cmn_textview_append_text(cmn_textview_t *textview,
   }
   crlf_buf[j] = '\0';
 
-  u_rc = utf8_to_utf16(crlf_buf, wtext, 4096);
+  rc = utf8_to_utf16(crlf_buf, wtext, 4096);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
   if (textview->hwnd) {
     SetWindowTextW(textview->hwnd, wtext);
   }
-  return (rc != CMN_SUCCESS) ? rc : u_rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -1782,13 +1918,16 @@ cmn_error_e cmn_textview_get_text(cmn_textview_t *textview,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_textview_destroy(cmn_textview_t **textview) {
-  cmn_error_e rc;
+  HWND hwnd;
   if (textview == NULL || *textview == NULL) {
     return CMN_ERR_INVAL;
   }
-  rc = win32_check_map_rc(cmn_handle_map_remove((void *)(*textview)->hwnd));
-  DestroyWindow((*textview)->hwnd);
-  return win32_accum_err(rc, cmn_free((void **)textview));
+  hwnd = (*textview)->hwnd;
+  (*textview)->hwnd = NULL;
+  DestroyWindow(hwnd);
+  return cmn_error_combine(
+      win32_check_map_rc(cmn_handle_map_remove((void *)hwnd)),
+      cmn_free((void **)textview));
 }
 
 /* --- Layout Containers --- */
@@ -1805,6 +1944,7 @@ cmn_error_e cmn_vbox_create(cmn_vbox_t **out_vbox) {
   if (out_vbox == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_vbox = NULL;
   rc = cmn_calloc(1, sizeof(cmn_vbox_t), (void **)&vbox);
   if (rc != CMN_SUCCESS) {
     return rc;
@@ -1813,19 +1953,29 @@ cmn_error_e cmn_vbox_create(cmn_vbox_t **out_vbox) {
   rc = cmn_widget_header_init(&vbox->base, CMN_WIDGET_KIND_VBOX,
                               destroy_vbox_adapter);
   if (rc != CMN_SUCCESS) {
-    return rc;
+    goto cleanup;
   }
   rc = register_window_class();
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
   vbox->hwnd = CreateWindowExW(0, CMN_WND_CLASS, L"", WS_CHILD | WS_VISIBLE, 0,
                                0, 460, 320, g_win32_parking_hwnd, NULL,
                                GetModuleHandle(NULL), NULL);
-  if (rc != CMN_SUCCESS) {
-    return rc;
-  }
   rc = win32_check_map_rc(cmn_handle_map_add((void *)vbox->hwnd, vbox));
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   *out_vbox = vbox;
-  return rc;
+  return CMN_SUCCESS;
+
+cleanup:
+  if (vbox->hwnd != NULL) {
+    DestroyWindow(vbox->hwnd);
+    vbox->hwnd = NULL;
+  }
+  return cmn_error_combine(rc, cmn_free((void **)&vbox));
 }
 
 /**
@@ -1834,13 +1984,16 @@ cmn_error_e cmn_vbox_create(cmn_vbox_t **out_vbox) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_vbox_destroy(cmn_vbox_t **vbox) {
-  cmn_error_e rc;
+  HWND hwnd;
   if (vbox == NULL || *vbox == NULL) {
     return CMN_ERR_INVAL;
   }
-  rc = win32_check_map_rc(cmn_handle_map_remove((void *)(*vbox)->hwnd));
-  DestroyWindow((*vbox)->hwnd);
-  return win32_accum_err(rc, cmn_free((void **)vbox));
+  hwnd = (*vbox)->hwnd;
+  (*vbox)->hwnd = NULL;
+  DestroyWindow(hwnd);
+  return cmn_error_combine(
+      win32_check_map_rc(cmn_handle_map_remove((void *)hwnd)),
+      cmn_free((void **)vbox));
 }
 
 /**
@@ -1855,6 +2008,7 @@ cmn_error_e cmn_hbox_create(cmn_hbox_t **out_hbox) {
   if (out_hbox == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_hbox = NULL;
   rc = cmn_calloc(1, sizeof(cmn_hbox_t), (void **)&hbox);
   if (rc != CMN_SUCCESS) {
     return rc;
@@ -1863,19 +2017,29 @@ cmn_error_e cmn_hbox_create(cmn_hbox_t **out_hbox) {
   rc = cmn_widget_header_init(&hbox->base, CMN_WIDGET_KIND_HBOX,
                               destroy_hbox_adapter);
   if (rc != CMN_SUCCESS) {
-    return rc;
+    goto cleanup;
   }
   rc = register_window_class();
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
   hbox->hwnd = CreateWindowExW(0, CMN_WND_CLASS, L"", WS_CHILD | WS_VISIBLE, 0,
                                0, 410, 36, g_win32_parking_hwnd, NULL,
                                GetModuleHandle(NULL), NULL);
-  if (rc != CMN_SUCCESS) {
-    return rc;
-  }
   rc = win32_check_map_rc(cmn_handle_map_add((void *)hbox->hwnd, hbox));
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   *out_hbox = hbox;
-  return rc;
+  return CMN_SUCCESS;
+
+cleanup:
+  if (hbox->hwnd != NULL) {
+    DestroyWindow(hbox->hwnd);
+    hbox->hwnd = NULL;
+  }
+  return cmn_error_combine(rc, cmn_free((void **)&hbox));
 }
 
 /**
@@ -1884,13 +2048,16 @@ cmn_error_e cmn_hbox_create(cmn_hbox_t **out_hbox) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_hbox_destroy(cmn_hbox_t **hbox) {
-  cmn_error_e rc;
+  HWND hwnd;
   if (hbox == NULL || *hbox == NULL) {
     return CMN_ERR_INVAL;
   }
-  rc = win32_check_map_rc(cmn_handle_map_remove((void *)(*hbox)->hwnd));
-  DestroyWindow((*hbox)->hwnd);
-  return win32_accum_err(rc, cmn_free((void **)hbox));
+  hwnd = (*hbox)->hwnd;
+  (*hbox)->hwnd = NULL;
+  DestroyWindow(hwnd);
+  return cmn_error_combine(
+      win32_check_map_rc(cmn_handle_map_remove((void *)hwnd)),
+      cmn_free((void **)hbox));
 }
 
 /* --- Menus --- */
@@ -1906,6 +2073,7 @@ cmn_error_e cmn_menu_create(cmn_menu_t **out_menu) {
   if (out_menu == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_menu = NULL;
   rc = cmn_calloc(1, sizeof(cmn_menu_t), (void **)&m);
   if (rc != CMN_SUCCESS) {
     return rc;
@@ -1913,9 +2081,14 @@ cmn_error_e cmn_menu_create(cmn_menu_t **out_menu) {
 
   rc = cmn_widget_header_init(&m->base, CMN_WIDGET_KIND_MENU,
                               destroy_menu_adapter);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
   m->hmenu = CreateMenu();
   *out_menu = m;
   return CMN_SUCCESS;
+
+cleanup: { return cmn_error_combine(rc, cmn_free((void **)&m)); }
 }
 
 /**
@@ -1953,6 +2126,11 @@ cmn_error_e cmn_menu_add_item(cmn_menu_t *menu, const char *title,
     return CMN_ERR_NOMEM;
   }
 
+  rc = utf8_to_utf16(title, wtitle, 256);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+
   menu->items[menu->item_count].on_click = on_click;
   menu->items[menu->item_count].userdata = userdata;
   menu->item_count++;
@@ -1963,9 +2141,8 @@ cmn_error_e cmn_menu_add_item(cmn_menu_t *menu, const char *title,
     g_menu_item_map[id - 1000].userdata = userdata;
   }
 
-  rc = utf8_to_utf16(title, wtitle, 256);
   AppendMenuW(menu->hmenu, MF_STRING, (UINT_PTR)id, wtitle);
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -2013,15 +2190,21 @@ cmn_error_e cmn_filepicker_create(cmn_filepicker_t **out_filepicker) {
   if (out_filepicker == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_filepicker = NULL;
   rc = cmn_calloc(1, sizeof(cmn_filepicker_t), (void **)&fp);
   if (rc != CMN_SUCCESS) {
     return rc;
   }
   rc = cmn_widget_header_init(&fp->base, CMN_WIDGET_KIND_FILEPICKER,
                               destroy_filepicker_adapter);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
   fp->path[0] = '\0';
   *out_filepicker = fp;
   return CMN_SUCCESS;
+
+cleanup: { return cmn_error_combine(rc, cmn_free((void **)&fp)); }
 }
 
 /** @brief Mock flag to bypass `cmn_filepicker_show_dialog`. */
@@ -2124,11 +2307,15 @@ cmn_error_e cmn_filepicker_destroy(cmn_filepicker_t **filepicker) {
  */
 cmn_error_e cmn_a11y_set_label(void *widget, const char *label) {
   cmn_widget_kind_e kind;
+  cmn_error_e rc;
   if (widget == NULL || label == NULL) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(widget, &kind) != CMN_SUCCESS ||
-      kind == CMN_WIDGET_KIND_MENU || kind == CMN_WIDGET_KIND_FILEPICKER) {
+  rc = cmn_widget_get_kind(widget, &kind);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (kind == CMN_WIDGET_KIND_MENU || kind == CMN_WIDGET_KIND_FILEPICKER) {
     return CMN_ERR_INVAL;
   }
   return CMN_SUCCESS;
@@ -2142,12 +2329,16 @@ cmn_error_e cmn_a11y_set_label(void *widget, const char *label) {
  */
 cmn_error_e cmn_a11y_set_role(void *widget, cmn_a11y_role_e role) {
   cmn_widget_kind_e kind;
+  cmn_error_e rc;
   if (widget == NULL || role < CMN_A11Y_ROLE_BUTTON ||
       role > CMN_A11Y_ROLE_DIALOG) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(widget, &kind) != CMN_SUCCESS ||
-      kind == CMN_WIDGET_KIND_MENU || kind == CMN_WIDGET_KIND_FILEPICKER) {
+  rc = cmn_widget_get_kind(widget, &kind);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (kind == CMN_WIDGET_KIND_MENU || kind == CMN_WIDGET_KIND_FILEPICKER) {
     return CMN_ERR_INVAL;
   }
   return CMN_SUCCESS;
@@ -2161,11 +2352,15 @@ cmn_error_e cmn_a11y_set_role(void *widget, cmn_a11y_role_e role) {
  */
 cmn_error_e cmn_a11y_set_tabindex(void *widget, int index) {
   cmn_widget_kind_e kind;
+  cmn_error_e rc;
   if (widget == NULL) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(widget, &kind) != CMN_SUCCESS ||
-      kind == CMN_WIDGET_KIND_MENU || kind == CMN_WIDGET_KIND_FILEPICKER) {
+  rc = cmn_widget_get_kind(widget, &kind);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (kind == CMN_WIDGET_KIND_MENU || kind == CMN_WIDGET_KIND_FILEPICKER) {
     return CMN_ERR_INVAL;
   }
   ((cmn_widget_header_t *)widget)->a11y_tabindex = index;
@@ -2288,6 +2483,9 @@ cmn_error_e cmn_backend_widget_sync(cmn_widget_header_t *hdr) {
                            : ((cb->state == CMN_CHECK_MIXED) ? BST_INDETERMINATE
                                                              : BST_UNCHECKED);
     rc = utf8_to_utf16(cb->text, wtxt, 256);
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
     SetWindowTextW(hwnd, wtxt);
     if (cb->is_tristate) {
       LONG st = GetWindowLongW(hwnd, GWL_STYLE);
@@ -2300,6 +2498,9 @@ cmn_error_e cmn_backend_widget_sync(cmn_widget_header_t *hdr) {
     cmn_radiobutton_t *rb = (cmn_radiobutton_t *)hdr;
     WCHAR wtxt[256];
     rc = utf8_to_utf16(rb->text, wtxt, 256);
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
     SetWindowTextW(hwnd, wtxt);
     SendMessageW(hwnd, BM_SETCHECK, rb->selected ? BST_CHECKED : BST_UNCHECKED,
                  0);
@@ -2309,6 +2510,9 @@ cmn_error_e cmn_backend_widget_sync(cmn_widget_header_t *hdr) {
     cmn_togglebutton_t *tb = (cmn_togglebutton_t *)hdr;
     WCHAR wtxt[256];
     rc = utf8_to_utf16(tb->text, wtxt, 256);
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
     SetWindowTextW(hwnd, wtxt);
     SendMessageW(hwnd, BM_SETCHECK, tb->toggled ? BST_CHECKED : BST_UNCHECKED,
                  0);
@@ -2338,8 +2542,10 @@ cmn_error_e cmn_backend_widget_sync(cmn_widget_header_t *hdr) {
     SendMessageW(hwnd, CB_RESETCONTENT, 0, 0);
     for (i = 0; i < pu->count; ++i) {
       WCHAR witem[256];
-      cmn_error_e u_rc = utf8_to_utf16(pu->items[i], witem, 256);
-      rc = (rc != CMN_SUCCESS) ? rc : u_rc;
+      rc = utf8_to_utf16(pu->items[i], witem, 256);
+      if (rc != CMN_SUCCESS) {
+        return rc;
+      }
       SendMessageW(hwnd, CB_ADDSTRING, 0, (LPARAM)witem);
     }
     if (pu->selected < pu->count) {
@@ -2351,16 +2557,19 @@ cmn_error_e cmn_backend_widget_sync(cmn_widget_header_t *hdr) {
     cmn_combo_t *co = (cmn_combo_t *)hdr;
     WCHAR wtxt[256];
     uint32_t i;
-    cmn_error_e u_rc;
     SendMessageW(hwnd, CB_RESETCONTENT, 0, 0);
     for (i = 0; i < co->count; ++i) {
       WCHAR witem[256];
-      u_rc = utf8_to_utf16(co->items[i], witem, 256);
-      rc = (rc != CMN_SUCCESS) ? rc : u_rc;
+      rc = utf8_to_utf16(co->items[i], witem, 256);
+      if (rc != CMN_SUCCESS) {
+        return rc;
+      }
       SendMessageW(hwnd, CB_ADDSTRING, 0, (LPARAM)witem);
     }
-    u_rc = utf8_to_utf16(co->text, wtxt, 256);
-    rc = (rc != CMN_SUCCESS) ? rc : u_rc;
+    rc = utf8_to_utf16(co->text, wtxt, 256);
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
     SetWindowTextW(hwnd, wtxt);
     break;
   }
@@ -2372,15 +2581,16 @@ cmn_error_e cmn_backend_widget_sync(cmn_widget_header_t *hdr) {
       char line[300];
       WCHAR witem[300];
       const char *pfx = "";
-      cmn_error_e fmt_rc;
-      cmn_error_e u_rc;
       if (lb->checkable) {
         pfx = lb->checked[i] ? "[x] " : "[ ] ";
       }
-      fmt_rc = cmn_sprintf_s(line, sizeof(line), "%s%s", pfx, lb->items[i]);
-      u_rc = utf8_to_utf16(line, witem, 300);
-      if (rc == CMN_SUCCESS) {
-        rc = (fmt_rc != CMN_SUCCESS) ? fmt_rc : u_rc;
+      rc = cmn_sprintf_s(line, sizeof(line), "%s%s", pfx, lb->items[i]);
+      if (rc != CMN_SUCCESS) {
+        return rc;
+      }
+      rc = utf8_to_utf16(line, witem, 300);
+      if (rc != CMN_SUCCESS) {
+        return rc;
       }
       SendMessageW(hwnd, LB_ADDSTRING, 0, (LPARAM)witem);
     }
@@ -2395,38 +2605,47 @@ cmn_error_e cmn_backend_widget_sync(cmn_widget_header_t *hdr) {
     WCHAR wtxt[4096];
     size_t pos = 0;
     uint32_t r, c;
-    cmn_error_e fmt_rc;
-    cmn_error_e u_rc;
     text_buf[0] = '\0';
     for (c = 0; c < tbl->col_count; ++c) {
-      fmt_rc = cmn_sprintf_s(text_buf + pos, sizeof(text_buf) - pos, "%-16s",
-                             tbl->col_titles[c]);
-      rc = (rc != CMN_SUCCESS) ? rc : fmt_rc;
+      rc = cmn_sprintf_s(text_buf + pos, sizeof(text_buf) - pos, "%-16s",
+                         tbl->col_titles[c]);
+      if (rc != CMN_SUCCESS) {
+        return rc;
+      }
       pos = strlen(text_buf);
     }
-    fmt_rc =
-        cmn_sprintf_s(text_buf + pos, sizeof(text_buf) - pos,
-                      "\r\n------------------------------------------------"
-                      "\r\n");
-    rc = (rc != CMN_SUCCESS) ? rc : fmt_rc;
+    rc = cmn_sprintf_s(text_buf + pos, sizeof(text_buf) - pos,
+                       "\r\n------------------------------------------------"
+                       "\r\n");
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
     pos = strlen(text_buf);
     for (r = 0; r < tbl->row_count; ++r) {
-      fmt_rc = cmn_sprintf_s(text_buf + pos, sizeof(text_buf) - pos, "%s",
-                             (r == tbl->selected_row) ? "> " : "  ");
-      rc = (rc != CMN_SUCCESS) ? rc : fmt_rc;
+      rc = cmn_sprintf_s(text_buf + pos, sizeof(text_buf) - pos, "%s",
+                         (r == tbl->selected_row) ? "> " : "  ");
+      if (rc != CMN_SUCCESS) {
+        return rc;
+      }
       pos = strlen(text_buf);
       for (c = 0; c < tbl->col_count; ++c) {
-        fmt_rc = cmn_sprintf_s(text_buf + pos, sizeof(text_buf) - pos, "%-16s",
-                               tbl->cells[r][c]);
-        rc = (rc != CMN_SUCCESS) ? rc : fmt_rc;
+        rc = cmn_sprintf_s(text_buf + pos, sizeof(text_buf) - pos, "%-16s",
+                           tbl->cells[r][c]);
+        if (rc != CMN_SUCCESS) {
+          return rc;
+        }
         pos = strlen(text_buf);
       }
-      fmt_rc = cmn_sprintf_s(text_buf + pos, sizeof(text_buf) - pos, "\r\n");
-      rc = (rc != CMN_SUCCESS) ? rc : fmt_rc;
+      rc = cmn_sprintf_s(text_buf + pos, sizeof(text_buf) - pos, "\r\n");
+      if (rc != CMN_SUCCESS) {
+        return rc;
+      }
       pos = strlen(text_buf);
     }
-    u_rc = utf8_to_utf16(text_buf, wtxt, 4096);
-    rc = (rc != CMN_SUCCESS) ? rc : u_rc;
+    rc = utf8_to_utf16(text_buf, wtxt, 4096);
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
     SetWindowTextW(hwnd, wtxt);
     break;
   }
@@ -2437,11 +2656,12 @@ cmn_error_e cmn_backend_widget_sync(cmn_widget_header_t *hdr) {
     for (i = 0; i < tb->count; ++i) {
       WCHAR wtitle[128];
       TCITEMW tie;
-      cmn_error_e u_rc;
       memset(&tie, 0, sizeof(tie));
       tie.mask = TCIF_TEXT;
-      u_rc = utf8_to_utf16(tb->titles[i], wtitle, 128);
-      rc = (rc != CMN_SUCCESS) ? rc : u_rc;
+      rc = utf8_to_utf16(tb->titles[i], wtitle, 128);
+      if (rc != CMN_SUCCESS) {
+        return rc;
+      }
       tie.pszText = wtitle;
       SendMessageW(hwnd, TCM_INSERTITEMW, (WPARAM)i, (LPARAM)&tie);
     }
@@ -2454,7 +2674,7 @@ cmn_error_e cmn_backend_widget_sync(cmn_widget_header_t *hdr) {
     InvalidateRect(hwnd, NULL, TRUE);
     break;
   }
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**

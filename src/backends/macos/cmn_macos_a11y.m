@@ -24,7 +24,7 @@ static cmn_error_e resolve_a11y_object(void *widget, id *out_obj,
 
   rc = cmn_widget_get_kind(widget, &kind);
   if (rc != CMN_SUCCESS) {
-    return CMN_ERR_INVAL;
+    return rc;
   }
 
   *out_tabindex_ptr = NULL;

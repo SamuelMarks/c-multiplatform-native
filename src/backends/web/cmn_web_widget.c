@@ -153,9 +153,13 @@ cmn_error_e cmn_web_handle_click(int ptr) {
 static cmn_error_e resolve_dom_id(const void *ptr, int is_container,
                                   int *out_dom_id) {
   cmn_widget_kind_e kind = CMN_WIDGET_KIND_NONE;
-  cmn_error_e rc = cmn_widget_get_kind(ptr, &kind);
-  if (rc != CMN_SUCCESS || out_dom_id == NULL) {
+  cmn_error_e rc;
+  if (out_dom_id == NULL) {
     return CMN_ERR_INVAL;
+  }
+  rc = cmn_widget_get_kind(ptr, &kind);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
 
   switch (kind) {
@@ -227,6 +231,7 @@ cmn_error_e cmn_window_create(cmn_app_t *app, cmn_window_t **out_window) {
   if (app == NULL || out_window == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_window = NULL;
 
   rc = cmn_calloc(1, sizeof(cmn_window_t), (void **)&win);
   if (rc != CMN_SUCCESS) {
@@ -236,9 +241,12 @@ cmn_error_e cmn_window_create(cmn_app_t *app, cmn_window_t **out_window) {
   rc = cmn_widget_header_init(&win->base, CMN_WIDGET_KIND_WINDOW,
                               destroy_window_adapter);
   if (rc != CMN_SUCCESS) {
-    return rc;
+    goto cleanup;
   }
   rc = gen_id(&win->dom_id);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   EM_ASM(
       {
@@ -256,7 +264,9 @@ cmn_error_e cmn_window_create(cmn_app_t *app, cmn_window_t **out_window) {
       win->dom_id);
 
   *out_window = win;
-  return rc;
+  return CMN_SUCCESS;
+
+cleanup: { return cmn_error_combine(rc, cmn_free((void **)&win)); }
 }
 
 /**
@@ -468,26 +478,38 @@ static cmn_error_e web_apply_layout_tree(int win_dom_id, void *node,
       cmn_rect_t r = flex->children[i].computed_rect;
       rc = web_apply_layout_tree(win_dom_id, flex->children[i].widget,
                                  offset_x + r.x, offset_y + r.y);
+      if (rc != CMN_SUCCESS) {
+        return rc;
+      }
     }
-    return rc;
+    return CMN_SUCCESS;
   } else if (kind == CMN_WIDGET_KIND_GRID) {
     cmn_grid_t *grid = (cmn_grid_t *)node;
     for (i = 0; i < grid->child_count; ++i) {
       cmn_rect_t r = grid->children[i].computed_rect;
       rc = web_apply_layout_tree(win_dom_id, grid->children[i].widget,
                                  offset_x + r.x, offset_y + r.y);
+      if (rc != CMN_SUCCESS) {
+        return rc;
+      }
     }
-    return rc;
+    return CMN_SUCCESS;
   } else {
     int child_dom_id = 0;
     cmn_rect_t r = ((cmn_widget_header_t *)node)->bounds;
     int w = (r.width > 0) ? r.width : 200;
     int h = (r.height > 0) ? r.height
                            : (kind == CMN_WIDGET_KIND_TEXTVIEW ? 140 : 28);
-    if (resolve_dom_id(node, 0, &child_dom_id) == CMN_SUCCESS &&
-        child_dom_id > 0) {
+    rc = resolve_dom_id(node, 0, &child_dom_id);
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
+    if (child_dom_id > 0) {
       if (kind >= CMN_WIDGET_KIND_CHECKBOX) {
         rc = cmn_backend_widget_sync((cmn_widget_header_t *)node);
+        if (rc != CMN_SUCCESS) {
+          return rc;
+        }
       }
       EM_ASM(
           {
@@ -512,7 +534,7 @@ static cmn_error_e web_apply_layout_tree(int win_dom_id, void *node,
           win_dom_id, child_dom_id, offset_x, offset_y, w, h);
     }
   }
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -521,13 +543,16 @@ static cmn_error_e web_apply_layout_tree(int win_dom_id, void *node,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_window_show(cmn_window_t *window) {
-  cmn_error_e rc = CMN_SUCCESS;
+  cmn_error_e rc;
   if (window == NULL) {
     return CMN_ERR_INVAL;
   }
 
   if (window->base.layout_root != NULL) {
     rc = web_apply_layout_tree(window->dom_id, window->base.layout_root, 0, 0);
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
   }
 
   EM_ASM(
@@ -540,7 +565,7 @@ cmn_error_e cmn_window_show(cmn_window_t *window) {
       },
       window->dom_id);
 
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -652,6 +677,7 @@ cmn_error_e cmn_button_create(cmn_button_t **out_button) {
   if (out_button == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_button = NULL;
   rc = cmn_calloc(1, sizeof(cmn_button_t), (void **)&btn);
   if (rc != CMN_SUCCESS) {
     return rc;
@@ -660,9 +686,12 @@ cmn_error_e cmn_button_create(cmn_button_t **out_button) {
   rc = cmn_widget_header_init(&btn->base, CMN_WIDGET_KIND_BUTTON,
                               destroy_button_adapter);
   if (rc != CMN_SUCCESS) {
-    return rc;
+    goto cleanup;
   }
   rc = gen_id(&btn->dom_id);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   EM_ASM(
       {
@@ -676,7 +705,9 @@ cmn_error_e cmn_button_create(cmn_button_t **out_button) {
       btn->dom_id, btn);
 
   *out_button = btn;
-  return rc;
+  return CMN_SUCCESS;
+
+cleanup: { return cmn_error_combine(rc, cmn_free((void **)&btn)); }
 }
 
 /**
@@ -769,6 +800,7 @@ cmn_error_e cmn_label_create(cmn_label_t **out_label) {
   if (out_label == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_label = NULL;
   rc = cmn_calloc(1, sizeof(cmn_label_t), (void **)&lbl);
   if (rc != CMN_SUCCESS) {
     return rc;
@@ -777,9 +809,12 @@ cmn_error_e cmn_label_create(cmn_label_t **out_label) {
   rc = cmn_widget_header_init(&lbl->base, CMN_WIDGET_KIND_LABEL,
                               destroy_label_adapter);
   if (rc != CMN_SUCCESS) {
-    return rc;
+    goto cleanup;
   }
   rc = gen_id(&lbl->dom_id);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
   EM_ASM(
       {
         if (globalThis.document && document.body) {
@@ -791,7 +826,9 @@ cmn_error_e cmn_label_create(cmn_label_t **out_label) {
       lbl->dom_id);
 
   *out_label = lbl;
-  return rc;
+  return CMN_SUCCESS;
+
+cleanup: { return cmn_error_combine(rc, cmn_free((void **)&lbl)); }
 }
 
 /**
@@ -851,6 +888,7 @@ cmn_error_e cmn_textbox_create(cmn_textbox_t **out_textbox) {
   if (out_textbox == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_textbox = NULL;
   rc = cmn_calloc(1, sizeof(cmn_textbox_t), (void **)&tb);
   if (rc != CMN_SUCCESS) {
     return rc;
@@ -859,9 +897,12 @@ cmn_error_e cmn_textbox_create(cmn_textbox_t **out_textbox) {
   rc = cmn_widget_header_init(&tb->base, CMN_WIDGET_KIND_TEXTBOX,
                               destroy_textbox_adapter);
   if (rc != CMN_SUCCESS) {
-    return rc;
+    goto cleanup;
   }
   rc = gen_id(&tb->dom_id);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
   EM_ASM(
       {
         if (globalThis.document && document.body) {
@@ -874,7 +915,9 @@ cmn_error_e cmn_textbox_create(cmn_textbox_t **out_textbox) {
       tb->dom_id);
 
   *out_textbox = tb;
-  return rc;
+  return CMN_SUCCESS;
+
+cleanup: { return cmn_error_combine(rc, cmn_free((void **)&tb)); }
 }
 
 /**
@@ -956,10 +999,11 @@ cmn_error_e cmn_textbox_get_text(cmn_textbox_t *textbox,
   if (val) {
     cmn_error_e rc =
         cmn_strcpy_s(textbox->text_cache, sizeof(textbox->text_cache), val);
-    free(val);
     if (rc != CMN_SUCCESS) {
+      free(val);
       return rc;
     }
+    free(val);
   }
 
   *out_text = textbox->text_cache;
@@ -1014,6 +1058,7 @@ cmn_error_e cmn_textview_create(cmn_textview_t **out_textview) {
   if (out_textview == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_textview = NULL;
   rc = cmn_calloc(1, sizeof(cmn_textview_t), (void **)&tv);
   if (rc != CMN_SUCCESS) {
     return rc;
@@ -1022,9 +1067,12 @@ cmn_error_e cmn_textview_create(cmn_textview_t **out_textview) {
   rc = cmn_widget_header_init(&tv->base, CMN_WIDGET_KIND_TEXTVIEW,
                               destroy_textview_adapter);
   if (rc != CMN_SUCCESS) {
-    return rc;
+    goto cleanup;
   }
   rc = gen_id(&tv->dom_id);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
   EM_ASM(
       {
         if (globalThis.document && document.body) {
@@ -1039,7 +1087,9 @@ cmn_error_e cmn_textview_create(cmn_textview_t **out_textview) {
       tv->dom_id);
 
   *out_textview = tv;
-  return rc;
+  return CMN_SUCCESS;
+
+cleanup: { return cmn_error_combine(rc, cmn_free((void **)&tv)); }
 }
 
 /**
@@ -1085,6 +1135,9 @@ cmn_error_e cmn_textview_append_text(cmn_textview_t *textview,
   if (cur_len + add_len + 1u < sizeof(textview->text_cache)) {
     rc = cmn_strcpy_s(textview->text_cache + cur_len,
                       sizeof(textview->text_cache) - cur_len, text);
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
   }
 
   EM_ASM(
@@ -1098,7 +1151,7 @@ cmn_error_e cmn_textview_append_text(cmn_textview_t *textview,
         }
       },
       textview->dom_id, text);
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -1136,10 +1189,11 @@ cmn_error_e cmn_textview_get_text(cmn_textview_t *textview,
   if (val) {
     cmn_error_e rc =
         cmn_strcpy_s(textview->text_cache, sizeof(textview->text_cache), val);
-    free(val);
     if (rc != CMN_SUCCESS) {
+      free(val);
       return rc;
     }
+    free(val);
   }
 
   *out_text = textview->text_cache;
@@ -1181,6 +1235,7 @@ cmn_error_e cmn_vbox_create(cmn_vbox_t **out_vbox) {
   if (out_vbox == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_vbox = NULL;
   rc = cmn_calloc(1, sizeof(cmn_vbox_t), (void **)&vbox);
   if (rc != CMN_SUCCESS) {
     return rc;
@@ -1189,9 +1244,12 @@ cmn_error_e cmn_vbox_create(cmn_vbox_t **out_vbox) {
   rc = cmn_widget_header_init(&vbox->base, CMN_WIDGET_KIND_VBOX,
                               destroy_vbox_adapter);
   if (rc != CMN_SUCCESS) {
-    return rc;
+    goto cleanup;
   }
   rc = gen_id(&vbox->dom_id);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
   EM_ASM(
       {
         if (globalThis.document && document.body) {
@@ -1207,7 +1265,9 @@ cmn_error_e cmn_vbox_create(cmn_vbox_t **out_vbox) {
       vbox->dom_id);
 
   *out_vbox = vbox;
-  return rc;
+  return CMN_SUCCESS;
+
+cleanup: { return cmn_error_combine(rc, cmn_free((void **)&vbox)); }
 }
 
 /**
@@ -1243,6 +1303,7 @@ cmn_error_e cmn_hbox_create(cmn_hbox_t **out_hbox) {
   if (out_hbox == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_hbox = NULL;
   rc = cmn_calloc(1, sizeof(cmn_hbox_t), (void **)&hbox);
   if (rc != CMN_SUCCESS) {
     return rc;
@@ -1251,9 +1312,12 @@ cmn_error_e cmn_hbox_create(cmn_hbox_t **out_hbox) {
   rc = cmn_widget_header_init(&hbox->base, CMN_WIDGET_KIND_HBOX,
                               destroy_hbox_adapter);
   if (rc != CMN_SUCCESS) {
-    return rc;
+    goto cleanup;
   }
   rc = gen_id(&hbox->dom_id);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
   EM_ASM(
       {
         if (globalThis.document && document.body) {
@@ -1269,7 +1333,9 @@ cmn_error_e cmn_hbox_create(cmn_hbox_t **out_hbox) {
       hbox->dom_id);
 
   *out_hbox = hbox;
-  return rc;
+  return CMN_SUCCESS;
+
+cleanup: { return cmn_error_combine(rc, cmn_free((void **)&hbox)); }
 }
 
 /**
@@ -1306,14 +1372,20 @@ cmn_error_e cmn_menu_create(cmn_menu_t **out_menu) {
   if (!out_menu) {
     return CMN_ERR_INVAL;
   }
+  *out_menu = NULL;
   rc = cmn_calloc(1, sizeof(cmn_menu_t), (void **)&m);
   if (rc != CMN_SUCCESS) {
     return rc;
   }
   rc = cmn_widget_header_init(&m->base, CMN_WIDGET_KIND_MENU,
                               destroy_menu_adapter);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
   *out_menu = m;
-  return rc;
+  return CMN_SUCCESS;
+
+cleanup: { return cmn_error_combine(rc, cmn_free((void **)&m)); }
 }
 
 /**
@@ -1392,15 +1464,21 @@ cmn_error_e cmn_filepicker_create(cmn_filepicker_t **out_filepicker) {
   if (out_filepicker == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_filepicker = NULL;
   rc = cmn_calloc(1, sizeof(cmn_filepicker_t), (void **)&fp);
   if (rc != CMN_SUCCESS) {
     return rc;
   }
   rc = cmn_widget_header_init(&fp->base, CMN_WIDGET_KIND_FILEPICKER,
                               destroy_filepicker_adapter);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
   fp->path[0] = '\0';
   *out_filepicker = fp;
-  return rc;
+  return CMN_SUCCESS;
+
+cleanup: { return cmn_error_combine(rc, cmn_free((void **)&fp)); }
 }
 
 /** @brief Mock flag to bypass `cmn_filepicker_show_dialog`. */
@@ -1470,11 +1548,15 @@ cmn_error_e cmn_filepicker_destroy(cmn_filepicker_t **filepicker) {
  */
 cmn_error_e cmn_a11y_set_label(void *widget, const char *label) {
   cmn_widget_kind_e kind;
+  cmn_error_e rc;
   if (widget == NULL || label == NULL) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(widget, &kind) != CMN_SUCCESS ||
-      kind == CMN_WIDGET_KIND_MENU || kind == CMN_WIDGET_KIND_FILEPICKER) {
+  rc = cmn_widget_get_kind(widget, &kind);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (kind == CMN_WIDGET_KIND_MENU || kind == CMN_WIDGET_KIND_FILEPICKER) {
     return CMN_ERR_INVAL;
   }
   return CMN_SUCCESS;
@@ -1488,12 +1570,16 @@ cmn_error_e cmn_a11y_set_label(void *widget, const char *label) {
  */
 cmn_error_e cmn_a11y_set_role(void *widget, cmn_a11y_role_e role) {
   cmn_widget_kind_e kind;
+  cmn_error_e rc;
   if (widget == NULL || role < CMN_A11Y_ROLE_BUTTON ||
       role > CMN_A11Y_ROLE_DIALOG) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(widget, &kind) != CMN_SUCCESS ||
-      kind == CMN_WIDGET_KIND_MENU || kind == CMN_WIDGET_KIND_FILEPICKER) {
+  rc = cmn_widget_get_kind(widget, &kind);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (kind == CMN_WIDGET_KIND_MENU || kind == CMN_WIDGET_KIND_FILEPICKER) {
     return CMN_ERR_INVAL;
   }
   return CMN_SUCCESS;
@@ -1507,11 +1593,15 @@ cmn_error_e cmn_a11y_set_role(void *widget, cmn_a11y_role_e role) {
  */
 cmn_error_e cmn_a11y_set_tabindex(void *widget, int index) {
   cmn_widget_kind_e kind;
+  cmn_error_e rc;
   if (widget == NULL) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(widget, &kind) != CMN_SUCCESS ||
-      kind == CMN_WIDGET_KIND_MENU || kind == CMN_WIDGET_KIND_FILEPICKER) {
+  rc = cmn_widget_get_kind(widget, &kind);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (kind == CMN_WIDGET_KIND_MENU || kind == CMN_WIDGET_KIND_FILEPICKER) {
     return CMN_ERR_INVAL;
   }
   ((cmn_widget_header_t *)widget)->a11y_tabindex = index;
@@ -1573,6 +1663,9 @@ cmn_error_e cmn_backend_widget_init(cmn_widget_header_t *hdr) {
     return CMN_ERR_INVAL;
   }
   rc = gen_id(&dom_id);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
   hdr->dom_id = dom_id;
   EM_ASM(
       {
@@ -1822,12 +1915,13 @@ cmn_error_e cmn_backend_widget_sync(cmn_widget_header_t *hdr) {
     for (i = 0; i < lb->count; ++i) {
       char line[300];
       const char *pfx = "";
-      cmn_error_e fmt_rc;
       if (lb->checkable) {
         pfx = lb->checked[i] ? "[x] " : "[ ] ";
       }
-      fmt_rc = cmn_sprintf_s(line, sizeof(line), "%s%s", pfx, lb->items[i]);
-      rc = (rc != CMN_SUCCESS) ? rc : fmt_rc;
+      rc = cmn_sprintf_s(line, sizeof(line), "%s%s", pfx, lb->items[i]);
+      if (rc != CMN_SUCCESS) {
+        return rc;
+      }
       EM_ASM(
           {
             if (globalThis.document) {
@@ -1870,32 +1964,40 @@ cmn_error_e cmn_backend_widget_sync(cmn_widget_header_t *hdr) {
     char text_buf[4096];
     size_t pos = 0;
     uint32_t r, c;
-    cmn_error_e fmt_rc;
     text_buf[0] = '\0';
     for (c = 0; c < tbl->col_count; ++c) {
-      fmt_rc = cmn_sprintf_s(text_buf + pos, sizeof(text_buf) - pos, "%-16s",
-                             tbl->col_titles[c]);
-      rc = (rc != CMN_SUCCESS) ? rc : fmt_rc;
+      rc = cmn_sprintf_s(text_buf + pos, sizeof(text_buf) - pos, "%-16s",
+                         tbl->col_titles[c]);
+      if (rc != CMN_SUCCESS) {
+        return rc;
+      }
       pos = strlen(text_buf);
     }
-    fmt_rc =
-        cmn_sprintf_s(text_buf + pos, sizeof(text_buf) - pos,
-                      "\n------------------------------------------------\n");
-    rc = (rc != CMN_SUCCESS) ? rc : fmt_rc;
+    rc = cmn_sprintf_s(text_buf + pos, sizeof(text_buf) - pos,
+                       "\n------------------------------------------------\n");
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
     pos = strlen(text_buf);
     for (r = 0; r < tbl->row_count; ++r) {
-      fmt_rc = cmn_sprintf_s(text_buf + pos, sizeof(text_buf) - pos, "%s",
-                             (r == tbl->selected_row) ? "> " : "  ");
-      rc = (rc != CMN_SUCCESS) ? rc : fmt_rc;
+      rc = cmn_sprintf_s(text_buf + pos, sizeof(text_buf) - pos, "%s",
+                         (r == tbl->selected_row) ? "> " : "  ");
+      if (rc != CMN_SUCCESS) {
+        return rc;
+      }
       pos = strlen(text_buf);
       for (c = 0; c < tbl->col_count; ++c) {
-        fmt_rc = cmn_sprintf_s(text_buf + pos, sizeof(text_buf) - pos, "%-16s",
-                               tbl->cells[r][c]);
-        rc = (rc != CMN_SUCCESS) ? rc : fmt_rc;
+        rc = cmn_sprintf_s(text_buf + pos, sizeof(text_buf) - pos, "%-16s",
+                           tbl->cells[r][c]);
+        if (rc != CMN_SUCCESS) {
+          return rc;
+        }
         pos = strlen(text_buf);
       }
-      fmt_rc = cmn_sprintf_s(text_buf + pos, sizeof(text_buf) - pos, "\n");
-      rc = (rc != CMN_SUCCESS) ? rc : fmt_rc;
+      rc = cmn_sprintf_s(text_buf + pos, sizeof(text_buf) - pos, "\n");
+      if (rc != CMN_SUCCESS) {
+        return rc;
+      }
       pos = strlen(text_buf);
     }
     EM_ASM(

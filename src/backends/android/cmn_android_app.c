@@ -1,6 +1,7 @@
 /* clang-format off */
 #include "cmn/app.h"
 #include "cmn/memory.h"
+#include "cmn_internal.h"
 #include <jni.h>
 /* clang-format on */
 
@@ -78,6 +79,27 @@ cmn_error_e cmn_app_destroy(cmn_app_t **app) {
 }
 
 /**
+ * @brief Posts a task to the native UI thread and clears `*inout_userdata` once
+ * ownership has been transferred to synchronous execution or the native queue.
+ * @param app Non-NULL application instance.
+ * @param task Non-NULL task callback to execute on the UI thread.
+ * @param inout_userdata Non-NULL pointer to opaque user payload pointer; set to
+ * `NULL` once `task` runs or is enqueued, or left intact on enqueue failure.
+ * @return CMN_SUCCESS on success, error code otherwise.
+ */
+cmn_error_e cmn_backend_post_task_owned(cmn_app_t *app,
+                                        cmn_error_e (*task)(void *),
+                                        void **inout_userdata) {
+  void *ud;
+  if (app == NULL || task == NULL || inout_userdata == NULL) {
+    return CMN_ERR_INVAL;
+  }
+  ud = *inout_userdata;
+  *inout_userdata = NULL;
+  return task(ud);
+}
+
+/**
  * @brief Posts a task to be executed on the main UI thread.
  * @param app The application instance.
  * @param task The function pointer to execute.
@@ -86,8 +108,6 @@ cmn_error_e cmn_app_destroy(cmn_app_t **app) {
  */
 cmn_error_e cmn_app_post_task(cmn_app_t *app, cmn_error_e (*task)(void *),
                               void *userdata) {
-  if (app == NULL || task == NULL) {
-    return CMN_ERR_INVAL;
-  }
-  return task(userdata);
+  void *ud = userdata;
+  return cmn_backend_post_task_owned(app, task, &ud);
 }

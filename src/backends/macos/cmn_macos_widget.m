@@ -23,7 +23,7 @@ static int g_cmn_mock_textbox_get_text_fail = 0;
  * @return CMN_SUCCESS unless an unexpected internal failure occurred.
  */
 static cmn_error_e macos_check_map_rc(cmn_error_e rc) {
-  return (rc == CMN_ERR_NOMEM) ? rc : CMN_SUCCESS;
+  return (rc == CMN_ERR_NOMEM || rc == CMN_ERR_IO) ? rc : CMN_SUCCESS;
 }
 
 /**
@@ -159,6 +159,7 @@ cmn_error_e cmn_window_create(cmn_app_t *app, cmn_window_t **out_window) {
   if (app == NULL || out_window == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_window = NULL;
 
   rc = cmn_calloc(1, sizeof(cmn_window_t), (void **)&win);
   if (rc != CMN_SUCCESS) {
@@ -167,6 +168,9 @@ cmn_error_e cmn_window_create(cmn_app_t *app, cmn_window_t **out_window) {
 
   rc = cmn_widget_header_init(&win->base, CMN_WIDGET_KIND_WINDOW,
                               destroy_window_adapter);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   @autoreleasepool {
     NSRect frame = NSMakeRect(0, 0, 480, 340);
@@ -182,11 +186,25 @@ cmn_error_e cmn_window_create(cmn_app_t *app, cmn_window_t **out_window) {
     [win->ns_window setReleasedWhenClosed:NO];
     [win->ns_window center];
     win->app = app;
-    rc = cmn_handle_map_add((__bridge void *)win->ns_window, win);
+    rc = macos_check_map_rc(
+        cmn_handle_map_add((__bridge void *)win->ns_window, win));
+    if (rc != CMN_SUCCESS) {
+      goto cleanup;
+    }
   }
 
   *out_window = win;
   return CMN_SUCCESS;
+
+cleanup: {
+  @autoreleasepool {
+    if (win->ns_window != nil) {
+      [win->ns_window close];
+      win->ns_window = nil;
+    }
+  }
+  return cmn_error_combine(rc, cmn_free((void **)&win));
+}
 }
 
 /**
@@ -418,8 +436,11 @@ static cmn_error_e macos_apply_layout_tree(NSView *content_view, int win_height,
       rc = macos_apply_layout_tree(content_view, win_height,
                                    flex->children[i].widget, offset_x + r.x,
                                    offset_y + r.y);
+      if (rc != CMN_SUCCESS) {
+        return rc;
+      }
     }
-    return rc;
+    return CMN_SUCCESS;
   } else if (kind == CMN_WIDGET_KIND_GRID) {
     cmn_grid_t *grid = (cmn_grid_t *)node;
     for (i = 0; i < grid->child_count; ++i) {
@@ -427,8 +448,11 @@ static cmn_error_e macos_apply_layout_tree(NSView *content_view, int win_height,
       rc = macos_apply_layout_tree(content_view, win_height,
                                    grid->children[i].widget, offset_x + r.x,
                                    offset_y + r.y);
+      if (rc != CMN_SUCCESS) {
+        return rc;
+      }
     }
-    return rc;
+    return CMN_SUCCESS;
   } else {
     NSView *child_view = nil;
     cmn_rect_t r = ((cmn_widget_header_t *)node)->bounds;
@@ -438,6 +462,9 @@ static cmn_error_e macos_apply_layout_tree(NSView *content_view, int win_height,
     int flipped_y = win_height - offset_y - h;
 
     rc = macos_resolve_widget_view(node, kind, &child_view);
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
 
     if (child_view != nil) {
       [child_view removeFromSuperview];
@@ -447,10 +474,13 @@ static cmn_error_e macos_apply_layout_tree(NSView *content_view, int win_height,
       [content_view addSubview:child_view];
       if (kind >= CMN_WIDGET_KIND_CHECKBOX) {
         rc = cmn_backend_widget_sync((cmn_widget_header_t *)node);
+        if (rc != CMN_SUCCESS) {
+          return rc;
+        }
       }
     }
   }
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -459,7 +489,7 @@ static cmn_error_e macos_apply_layout_tree(NSView *content_view, int win_height,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_window_show(cmn_window_t *window) {
-  cmn_error_e rc = CMN_SUCCESS;
+  cmn_error_e rc;
   if (window == NULL) {
     return CMN_ERR_INVAL;
   }
@@ -474,11 +504,14 @@ cmn_error_e cmn_window_show(cmn_window_t *window) {
           setContentSize:NSMakeSize((CGFloat)win_w, (CGFloat)win_h)];
       cv = [window->ns_window contentView];
       rc = macos_apply_layout_tree(cv, win_h, window->base.layout_root, 0, 0);
+      if (rc != CMN_SUCCESS) {
+        return rc;
+      }
     }
     [NSApp activateIgnoringOtherApps:YES];
     [window->ns_window makeKeyAndOrderFront:nil];
   }
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -487,17 +520,18 @@ cmn_error_e cmn_window_show(cmn_window_t *window) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_window_destroy(cmn_window_t **window) {
-  cmn_error_e rc;
+  void *native_key;
   if (window == NULL || *window == NULL) {
     return CMN_ERR_INVAL;
   }
+  native_key = (__bridge void *)(*window)->ns_window;
   @autoreleasepool {
-    rc = macos_check_map_rc(
-        cmn_handle_map_remove((__bridge void *)(*window)->ns_window));
     [(*window)->ns_window close];
     (*window)->ns_window = nil;
   }
-  return (rc != CMN_SUCCESS) ? rc : cmn_free((void **)window);
+  return cmn_error_combine(
+      macos_check_map_rc(cmn_handle_map_remove(native_key)),
+      cmn_free((void **)window));
 }
 
 /* --- Multiwindow & Dialogs --- */
@@ -560,12 +594,12 @@ cmn_error_e cmn_widget_set_parent(void *parent, void *child) {
 
   rc = cmn_widget_get_kind(parent, &parent_kind);
   if (rc != CMN_SUCCESS) {
-    return CMN_ERR_INVAL;
+    return rc;
   }
 
   rc = cmn_widget_get_kind(child, &child_kind);
   if (rc != CMN_SUCCESS) {
-    return CMN_ERR_INVAL;
+    return rc;
   }
 
   @autoreleasepool {
@@ -692,6 +726,7 @@ cmn_error_e cmn_button_create(cmn_button_t **out_button) {
   if (out_button == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_button = NULL;
 
   rc = cmn_calloc(1, sizeof(cmn_button_t), (void **)&btn);
   if (rc != CMN_SUCCESS) {
@@ -700,6 +735,9 @@ cmn_error_e cmn_button_create(cmn_button_t **out_button) {
 
   rc = cmn_widget_header_init(&btn->base, CMN_WIDGET_KIND_BUTTON,
                               destroy_button_adapter);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   @autoreleasepool {
     btn->ns_button = [NSButton buttonWithTitle:@"" target:nil action:nil];
@@ -712,11 +750,29 @@ cmn_error_e cmn_button_create(cmn_button_t **out_button) {
     [btn->ns_button setAction:@selector(onButtonClicked:)];
 
     btn->target = target;
-    rc = cmn_handle_map_add((__bridge void *)btn->ns_button, btn);
+    rc = macos_check_map_rc(
+        cmn_handle_map_add((__bridge void *)btn->ns_button, btn));
+    if (rc != CMN_SUCCESS) {
+      goto cleanup;
+    }
   }
 
   *out_button = btn;
   return CMN_SUCCESS;
+
+cleanup: {
+  @autoreleasepool {
+    if (btn->target != nil) {
+      ((CmnButtonTarget *)btn->target).cmn_button = NULL;
+    }
+    if (btn->ns_button != nil) {
+      [btn->ns_button setTarget:nil];
+    }
+    btn->ns_button = nil;
+    btn->target = nil;
+  }
+  return cmn_error_combine(rc, cmn_free((void **)&btn));
+}
 }
 
 /**
@@ -759,14 +815,12 @@ cmn_error_e cmn_button_set_on_click(cmn_button_t *button,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_button_trigger_click(cmn_button_t *button) {
-  cmn_error_e rc = CMN_SUCCESS;
   if (button == NULL) {
     return CMN_ERR_INVAL;
   }
   @autoreleasepool {
-    rc = [(CmnButtonTarget *)button->target onButtonClicked:nil];
+    return [(CmnButtonTarget *)button->target onButtonClicked:nil];
   }
-  return rc;
 }
 
 /**
@@ -775,20 +829,21 @@ cmn_error_e cmn_button_trigger_click(cmn_button_t *button) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_button_destroy(cmn_button_t **button) {
-  cmn_error_e rc;
+  void *native_key;
   if (button == NULL || *button == NULL) {
     return CMN_ERR_INVAL;
   }
+  native_key = (__bridge void *)(*button)->ns_button;
   @autoreleasepool {
-    rc = macos_check_map_rc(
-        cmn_handle_map_remove((__bridge void *)(*button)->ns_button));
     ((CmnButtonTarget *)(*button)->target).cmn_button = NULL;
     [(*button)->ns_button setTarget:nil];
     [(*button)->ns_button removeFromSuperview];
     (*button)->ns_button = nil;
     (*button)->target = nil;
   }
-  return (rc != CMN_SUCCESS) ? rc : cmn_free((void **)button);
+  return cmn_error_combine(
+      macos_check_map_rc(cmn_handle_map_remove(native_key)),
+      cmn_free((void **)button));
 }
 
 /* --- Label --- */
@@ -805,6 +860,7 @@ cmn_error_e cmn_label_create(cmn_label_t **out_label) {
   if (out_label == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_label = NULL;
 
   rc = cmn_calloc(1, sizeof(cmn_label_t), (void **)&lbl);
   if (rc != CMN_SUCCESS) {
@@ -813,14 +869,28 @@ cmn_error_e cmn_label_create(cmn_label_t **out_label) {
 
   rc = cmn_widget_header_init(&lbl->base, CMN_WIDGET_KIND_LABEL,
                               destroy_label_adapter);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   @autoreleasepool {
     lbl->ns_label = [NSTextField labelWithString:@""];
-    rc = cmn_handle_map_add((__bridge void *)lbl->ns_label, lbl);
+    rc = macos_check_map_rc(
+        cmn_handle_map_add((__bridge void *)lbl->ns_label, lbl));
+    if (rc != CMN_SUCCESS) {
+      goto cleanup;
+    }
   }
 
   *out_label = lbl;
   return CMN_SUCCESS;
+
+cleanup: {
+  @autoreleasepool {
+    lbl->ns_label = nil;
+  }
+  return cmn_error_combine(rc, cmn_free((void **)&lbl));
+}
 }
 
 /**
@@ -845,17 +915,18 @@ cmn_error_e cmn_label_set_text(cmn_label_t *label, const char *text) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_label_destroy(cmn_label_t **label) {
-  cmn_error_e rc;
+  void *native_key;
   if (label == NULL || *label == NULL) {
     return CMN_ERR_INVAL;
   }
+  native_key = (__bridge void *)(*label)->ns_label;
   @autoreleasepool {
-    rc = macos_check_map_rc(
-        cmn_handle_map_remove((__bridge void *)(*label)->ns_label));
     [(*label)->ns_label removeFromSuperview];
     (*label)->ns_label = nil;
   }
-  return (rc != CMN_SUCCESS) ? rc : cmn_free((void **)label);
+  return cmn_error_combine(
+      macos_check_map_rc(cmn_handle_map_remove(native_key)),
+      cmn_free((void **)label));
 }
 
 /* --- TextBox --- */
@@ -872,6 +943,7 @@ cmn_error_e cmn_textbox_create(cmn_textbox_t **out_textbox) {
   if (out_textbox == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_textbox = NULL;
 
   rc = cmn_calloc(1, sizeof(cmn_textbox_t), (void **)&tb);
   if (rc != CMN_SUCCESS) {
@@ -880,14 +952,28 @@ cmn_error_e cmn_textbox_create(cmn_textbox_t **out_textbox) {
 
   rc = cmn_widget_header_init(&tb->base, CMN_WIDGET_KIND_TEXTBOX,
                               destroy_textbox_adapter);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   @autoreleasepool {
     tb->ns_textbox = [NSTextField textFieldWithString:@""];
-    rc = cmn_handle_map_add((__bridge void *)tb->ns_textbox, tb);
+    rc = macos_check_map_rc(
+        cmn_handle_map_add((__bridge void *)tb->ns_textbox, tb));
+    if (rc != CMN_SUCCESS) {
+      goto cleanup;
+    }
   }
 
   *out_textbox = tb;
   return CMN_SUCCESS;
+
+cleanup: {
+  @autoreleasepool {
+    tb->ns_textbox = nil;
+  }
+  return cmn_error_combine(rc, cmn_free((void **)&tb));
+}
 }
 
 /**
@@ -913,6 +999,7 @@ cmn_error_e cmn_textbox_set_text(cmn_textbox_t *textbox, const char *text) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_textbox_set_password(cmn_textbox_t *textbox, int is_password) {
+  cmn_error_e rc;
   if (textbox == NULL) {
     return CMN_ERR_INVAL;
   }
@@ -934,9 +1021,15 @@ cmn_error_e cmn_textbox_set_password(cmn_textbox_t *textbox, int is_password) {
     [new_field setSelectable:YES];
     [new_field setStringValue:val ? val : @""];
 
-    if (macos_check_map_rc(cmn_handle_map_remove((__bridge void *)old_field)) !=
-        CMN_SUCCESS) {
-      return CMN_ERR_NOMEM;
+    rc = macos_check_map_rc(
+        cmn_handle_map_add((__bridge void *)new_field, textbox));
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
+    rc = macos_check_map_rc(cmn_handle_map_remove((__bridge void *)old_field));
+    if (rc != CMN_SUCCESS) {
+      return cmn_error_combine(rc, macos_check_map_rc(cmn_handle_map_remove(
+                                       (__bridge void *)new_field)));
     }
     if (superview != nil) {
       if ([superview isKindOfClass:[NSStackView class]]) {
@@ -964,10 +1057,6 @@ cmn_error_e cmn_textbox_set_password(cmn_textbox_t *textbox, int is_password) {
       }
     }
     textbox->ns_textbox = new_field;
-    if (macos_check_map_rc(cmn_handle_map_add((__bridge void *)new_field,
-                                              textbox)) != CMN_SUCCESS) {
-      return CMN_ERR_NOMEM;
-    }
   }
   return CMN_SUCCESS;
 }
@@ -980,7 +1069,7 @@ cmn_error_e cmn_textbox_set_password(cmn_textbox_t *textbox, int is_password) {
  */
 cmn_error_e cmn_textbox_get_text(cmn_textbox_t *textbox,
                                  const char **out_text) {
-  cmn_error_e rc = CMN_SUCCESS;
+  cmn_error_e rc;
   if (g_cmn_mock_textbox_get_text_fail) {
     return CMN_ERR_IO;
   }
@@ -992,9 +1081,12 @@ cmn_error_e cmn_textbox_get_text(cmn_textbox_t *textbox,
     NSString *val = [textbox->ns_textbox stringValue];
     rc = cmn_strcpy_s(textbox->text_cache, sizeof(textbox->text_cache),
                       [val UTF8String]);
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
     *out_text = textbox->text_cache;
   }
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -1003,17 +1095,18 @@ cmn_error_e cmn_textbox_get_text(cmn_textbox_t *textbox,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_textbox_destroy(cmn_textbox_t **textbox) {
-  cmn_error_e rc;
+  void *native_key;
   if (textbox == NULL || *textbox == NULL) {
     return CMN_ERR_INVAL;
   }
+  native_key = (__bridge void *)(*textbox)->ns_textbox;
   @autoreleasepool {
-    rc = macos_check_map_rc(
-        cmn_handle_map_remove((__bridge void *)(*textbox)->ns_textbox));
     [(*textbox)->ns_textbox removeFromSuperview];
     (*textbox)->ns_textbox = nil;
   }
-  return (rc != CMN_SUCCESS) ? rc : cmn_free((void **)textbox);
+  return cmn_error_combine(
+      macos_check_map_rc(cmn_handle_map_remove(native_key)),
+      cmn_free((void **)textbox));
 }
 
 /* --- TextView --- */
@@ -1043,6 +1136,7 @@ cmn_error_e cmn_textview_create(cmn_textview_t **out_textview) {
   if (out_textview == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_textview = NULL;
 
   rc = cmn_calloc(1, sizeof(cmn_textview_t), (void **)&tv);
   if (rc != CMN_SUCCESS) {
@@ -1051,6 +1145,9 @@ cmn_error_e cmn_textview_create(cmn_textview_t **out_textview) {
 
   rc = cmn_widget_header_init(&tv->base, CMN_WIDGET_KIND_TEXTVIEW,
                               destroy_textview_adapter);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   @autoreleasepool {
     tv->ns_scrollview = [[NSScrollView alloc] init];
@@ -1074,11 +1171,23 @@ cmn_error_e cmn_textview_create(cmn_textview_t **out_textview) {
     [tv->ns_textview setTextColor:[NSColor labelColor]];
 
     [tv->ns_scrollview setDocumentView:tv->ns_textview];
-    rc = cmn_handle_map_add((__bridge void *)tv->ns_scrollview, tv);
+    rc = macos_check_map_rc(
+        cmn_handle_map_add((__bridge void *)tv->ns_scrollview, tv));
+    if (rc != CMN_SUCCESS) {
+      goto cleanup;
+    }
   }
 
   *out_textview = tv;
   return CMN_SUCCESS;
+
+cleanup: {
+  @autoreleasepool {
+    tv->ns_textview = nil;
+    tv->ns_scrollview = nil;
+  }
+  return cmn_error_combine(rc, cmn_free((void **)&tv));
+}
 }
 
 /**
@@ -1132,7 +1241,7 @@ cmn_error_e cmn_textview_append_text(cmn_textview_t *textview,
  */
 cmn_error_e cmn_textview_get_text(cmn_textview_t *textview,
                                   const char **out_text) {
-  cmn_error_e rc = CMN_SUCCESS;
+  cmn_error_e rc;
   if (g_cmn_mock_textview_get_text_fail) {
     return CMN_ERR_IO;
   }
@@ -1144,9 +1253,12 @@ cmn_error_e cmn_textview_get_text(cmn_textview_t *textview,
     NSString *val = [textview->ns_textview string];
     rc = cmn_strcpy_s(textview->text_cache, sizeof(textview->text_cache),
                       [val UTF8String]);
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
     *out_text = textview->text_cache;
   }
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -1155,18 +1267,19 @@ cmn_error_e cmn_textview_get_text(cmn_textview_t *textview,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_textview_destroy(cmn_textview_t **textview) {
-  cmn_error_e rc;
+  void *native_key;
   if (textview == NULL || *textview == NULL) {
     return CMN_ERR_INVAL;
   }
+  native_key = (__bridge void *)(*textview)->ns_scrollview;
   @autoreleasepool {
-    rc = macos_check_map_rc(
-        cmn_handle_map_remove((__bridge void *)(*textview)->ns_scrollview));
     [(*textview)->ns_scrollview removeFromSuperview];
     (*textview)->ns_textview = nil;
     (*textview)->ns_scrollview = nil;
   }
-  return (rc != CMN_SUCCESS) ? rc : cmn_free((void **)textview);
+  return cmn_error_combine(
+      macos_check_map_rc(cmn_handle_map_remove(native_key)),
+      cmn_free((void **)textview));
 }
 
 /* --- Automation --- */
@@ -1228,6 +1341,7 @@ cmn_error_e cmn_vbox_create(cmn_vbox_t **out_vbox) {
   if (out_vbox == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_vbox = NULL;
 
   rc = cmn_calloc(1, sizeof(cmn_vbox_t), (void **)&vbox);
   if (rc != CMN_SUCCESS) {
@@ -1236,6 +1350,9 @@ cmn_error_e cmn_vbox_create(cmn_vbox_t **out_vbox) {
 
   rc = cmn_widget_header_init(&vbox->base, CMN_WIDGET_KIND_VBOX,
                               destroy_vbox_adapter);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   @autoreleasepool {
     vbox->ns_stack =
@@ -1244,11 +1361,22 @@ cmn_error_e cmn_vbox_create(cmn_vbox_t **out_vbox) {
     [vbox->ns_stack setSpacing:12.0];
     [vbox->ns_stack setEdgeInsets:NSEdgeInsetsMake(20.0, 24.0, 20.0, 24.0)];
     [vbox->ns_stack setAlignment:NSLayoutAttributeCenterX];
-    rc = cmn_handle_map_add((__bridge void *)vbox->ns_stack, vbox);
+    rc = macos_check_map_rc(
+        cmn_handle_map_add((__bridge void *)vbox->ns_stack, vbox));
+    if (rc != CMN_SUCCESS) {
+      goto cleanup;
+    }
   }
 
   *out_vbox = vbox;
   return CMN_SUCCESS;
+
+cleanup: {
+  @autoreleasepool {
+    vbox->ns_stack = nil;
+  }
+  return cmn_error_combine(rc, cmn_free((void **)&vbox));
+}
 }
 
 /**
@@ -1257,17 +1385,18 @@ cmn_error_e cmn_vbox_create(cmn_vbox_t **out_vbox) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_vbox_destroy(cmn_vbox_t **vbox) {
-  cmn_error_e rc;
+  void *native_key;
   if (vbox == NULL || *vbox == NULL) {
     return CMN_ERR_INVAL;
   }
+  native_key = (__bridge void *)(*vbox)->ns_stack;
   @autoreleasepool {
-    rc = macos_check_map_rc(
-        cmn_handle_map_remove((__bridge void *)(*vbox)->ns_stack));
     [(*vbox)->ns_stack removeFromSuperview];
     (*vbox)->ns_stack = nil;
   }
-  return (rc != CMN_SUCCESS) ? rc : cmn_free((void **)vbox);
+  return cmn_error_combine(
+      macos_check_map_rc(cmn_handle_map_remove(native_key)),
+      cmn_free((void **)vbox));
 }
 
 /**
@@ -1282,6 +1411,7 @@ cmn_error_e cmn_hbox_create(cmn_hbox_t **out_hbox) {
   if (out_hbox == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_hbox = NULL;
 
   rc = cmn_calloc(1, sizeof(cmn_hbox_t), (void **)&hbox);
   if (rc != CMN_SUCCESS) {
@@ -1290,17 +1420,31 @@ cmn_error_e cmn_hbox_create(cmn_hbox_t **out_hbox) {
 
   rc = cmn_widget_header_init(&hbox->base, CMN_WIDGET_KIND_HBOX,
                               destroy_hbox_adapter);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   @autoreleasepool {
     hbox->ns_stack = [[NSStackView alloc] init];
     [hbox->ns_stack setOrientation:NSUserInterfaceLayoutOrientationHorizontal];
     [hbox->ns_stack setSpacing:10.0];
     [hbox->ns_stack setAlignment:NSLayoutAttributeCenterY];
-    rc = cmn_handle_map_add((__bridge void *)hbox->ns_stack, hbox);
+    rc = macos_check_map_rc(
+        cmn_handle_map_add((__bridge void *)hbox->ns_stack, hbox));
+    if (rc != CMN_SUCCESS) {
+      goto cleanup;
+    }
   }
 
   *out_hbox = hbox;
   return CMN_SUCCESS;
+
+cleanup: {
+  @autoreleasepool {
+    hbox->ns_stack = nil;
+  }
+  return cmn_error_combine(rc, cmn_free((void **)&hbox));
+}
 }
 
 /**
@@ -1309,17 +1453,18 @@ cmn_error_e cmn_hbox_create(cmn_hbox_t **out_hbox) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_hbox_destroy(cmn_hbox_t **hbox) {
-  cmn_error_e rc;
+  void *native_key;
   if (hbox == NULL || *hbox == NULL) {
     return CMN_ERR_INVAL;
   }
+  native_key = (__bridge void *)(*hbox)->ns_stack;
   @autoreleasepool {
-    rc = macos_check_map_rc(
-        cmn_handle_map_remove((__bridge void *)(*hbox)->ns_stack));
     [(*hbox)->ns_stack removeFromSuperview];
     (*hbox)->ns_stack = nil;
   }
-  return (rc != CMN_SUCCESS) ? rc : cmn_free((void **)hbox);
+  return cmn_error_combine(
+      macos_check_map_rc(cmn_handle_map_remove(native_key)),
+      cmn_free((void **)hbox));
 }
 
 /* --- Menus --- */
@@ -1366,6 +1511,7 @@ cmn_error_e cmn_menu_create(cmn_menu_t **out_menu) {
   if (out_menu == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_menu = NULL;
   rc = cmn_calloc(1, sizeof(cmn_menu_t), (void **)&m);
   if (rc != CMN_SUCCESS) {
     return rc;
@@ -1373,6 +1519,9 @@ cmn_error_e cmn_menu_create(cmn_menu_t **out_menu) {
 
   rc = cmn_widget_header_init(&m->base, CMN_WIDGET_KIND_MENU,
                               destroy_menu_adapter);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   @autoreleasepool {
     m->ns_menu = [[NSMenu alloc] init];
@@ -1380,6 +1529,8 @@ cmn_error_e cmn_menu_create(cmn_menu_t **out_menu) {
   }
   *out_menu = m;
   return CMN_SUCCESS;
+
+cleanup: { return cmn_error_combine(rc, cmn_free((void **)&m)); }
 }
 
 /**
@@ -1481,6 +1632,7 @@ cmn_error_e cmn_filepicker_create(cmn_filepicker_t **out_filepicker) {
   if (out_filepicker == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_filepicker = NULL;
   rc = cmn_calloc(1, sizeof(cmn_filepicker_t), (void **)&fp);
   if (rc != CMN_SUCCESS) {
     return rc;
@@ -1488,12 +1640,17 @@ cmn_error_e cmn_filepicker_create(cmn_filepicker_t **out_filepicker) {
 
   rc = cmn_widget_header_init(&fp->base, CMN_WIDGET_KIND_FILEPICKER,
                               destroy_filepicker_adapter);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   @autoreleasepool {
     fp->ns_path = @"";
   }
   *out_filepicker = fp;
   return CMN_SUCCESS;
+
+cleanup: { return cmn_error_combine(rc, cmn_free((void **)&fp)); }
 }
 
 /** @brief Mock flag to bypass `cmn_filepicker_show_dialog`. */
@@ -1549,16 +1706,19 @@ cmn_error_e cmn_filepicker_show_dialog(cmn_filepicker_t *filepicker) {
  */
 cmn_error_e cmn_filepicker_get_path(cmn_filepicker_t *filepicker,
                                     const char **out_path) {
-  cmn_error_e rc = CMN_SUCCESS;
+  cmn_error_e rc;
   if (filepicker == NULL || out_path == NULL) {
     return CMN_ERR_INVAL;
   }
   @autoreleasepool {
     rc = cmn_strcpy_s(filepicker->path_cache, sizeof(filepicker->path_cache),
                       [filepicker->ns_path UTF8String]);
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
     *out_path = filepicker->path_cache;
   }
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**

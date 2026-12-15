@@ -478,6 +478,18 @@ CMN_NO_DISCARD cmn_error_e cmn_backend_widget_sync(cmn_widget_header_t *hdr);
 CMN_NO_DISCARD cmn_error_e cmn_backend_widget_cleanup(cmn_widget_header_t *hdr);
 
 /**
+ * @brief Posts a task to the native UI thread and clears `*inout_userdata` once
+ * ownership has been transferred to synchronous execution or the native queue.
+ * @param app Non-NULL application instance.
+ * @param task Non-NULL task callback to execute on the UI thread.
+ * @param inout_userdata Non-NULL pointer to opaque user payload pointer; set to
+ * `NULL` once `task` runs or is enqueued, or left intact on enqueue failure.
+ * @return CMN_SUCCESS on success, error code otherwise.
+ */
+CMN_NO_DISCARD cmn_error_e cmn_backend_post_task_owned(
+    cmn_app_t *app, cmn_error_e (*task)(void *), void **inout_userdata);
+
+/**
  * @brief Initializes a `cmn_widget_header_t` for a newly allocated object.
  * @param header Pointer to the header to initialize.
  * @param kind Concrete widget kind.

@@ -61,15 +61,17 @@ static CFC_NO_DISCARD cfc_error_e cmn_router_view_mount_cb(void *host_container,
     return cmn_error_map_to_cfc(rc);
   }
 
-  rtr->active_view = view;
-  if (host_kind == CMN_WIDGET_KIND_WINDOW &&
-      (view_kind == CMN_WIDGET_KIND_FLEX ||
-       view_kind == CMN_WIDGET_KIND_GRID)) {
-    return cmn_error_map_to_cfc(
-        cmn_window_set_layout((cmn_window_t *)host_container, view));
+  rc =
+      (host_kind == CMN_WIDGET_KIND_WINDOW &&
+       (view_kind == CMN_WIDGET_KIND_FLEX || view_kind == CMN_WIDGET_KIND_GRID))
+          ? cmn_window_set_layout((cmn_window_t *)host_container, view)
+          : cmn_widget_set_parent(host_container, view);
+  if (rc != CMN_SUCCESS) {
+    return cmn_error_map_to_cfc(rc);
   }
 
-  return cmn_error_map_to_cfc(cmn_widget_set_parent(host_container, view));
+  rtr->active_view = view;
+  return CFC_OK;
 }
 
 /**
@@ -187,11 +189,11 @@ cmn_error_e cmn_router_create(void *container, cmn_router_t **out_router) {
   cfc_view_ops_t view_ops;
   cfc_router_options_t opts;
   cmn_error_e rc;
-  cfc_error_e cfc_rc;
 
   if (container == NULL || out_router == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_router = NULL;
 
   rc = cmn_calloc(1, sizeof(cmn_router_t), (void **)&r);
   if (rc != CMN_SUCCESS) {
@@ -210,13 +212,15 @@ cmn_error_e cmn_router_create(void *container, cmn_router_t **out_router) {
   opts.retention = CFC_STACK_DESTROY_ON_PUSH;
   opts.strict_trailing_slash = CFC_TRUE;
 
-  cfc_rc = cfc_router_create(&view_ops, &opts, &r->cfc_router);
-  if (cfc_rc != CFC_OK) {
-    return cmn_error_combine(cmn_error_map_cfc(cfc_rc), cmn_free((void **)&r));
+  rc = cmn_error_map_cfc(cfc_router_create(&view_ops, &opts, &r->cfc_router));
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
 
   *out_router = r;
   return cmn_error_map_cfc(cfc_router_install_platform_hooks(r->cfc_router));
+
+cleanup: { return cmn_error_combine(rc, cmn_free((void **)&r)); }
 }
 
 /**

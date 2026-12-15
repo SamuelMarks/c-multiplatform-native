@@ -1,5 +1,6 @@
 /* clang-format off */
 #include "greatest.h"
+#include "../src/cmn_internal.h"
 #include "cmn/app.h"
 #include "cmn/error.h"
 #include "cmn/memory.h"
@@ -81,6 +82,19 @@ static CFC_NO_DISCARD cfc_error_e dispatch_fail_task(void *arg) {
     *counter += 10;
   }
   return CFC_ERR_SYNC;
+}
+
+/**
+ * @brief Successful native UI post-task callback incrementing an `int` counter.
+ * @param userdata Pointer to `int` counter.
+ * @return `CMN_SUCCESS`.
+ */
+static CMN_NO_DISCARD cmn_error_e mock_owned_task_ok(void *userdata) {
+  int *counter = (int *)userdata;
+  if (counter != NULL) {
+    *counter += 100;
+  }
+  return CMN_SUCCESS;
 }
 
 /**
@@ -209,6 +223,22 @@ TEST test_app_cfc_dispatcher(void) {
   ASSERT_EQ(CMN_SUCCESS, cmn_allocator_set_default(&bad_free_alloc));
   ASSERT_EQ(CFC_ERR_IO, cfc_ui_dispatch(&disp, dispatch_ok_task, &counter));
   ASSERT_EQ(CMN_SUCCESS, cmn_allocator_set_default(NULL));
+
+  /* Ownership-aware post_task validation and synchronous consumption */
+  {
+    void *owned_arg = &counter;
+    ASSERT_EQ(CMN_ERR_INVAL, cmn_backend_post_task_owned(
+                                 NULL, mock_owned_task_ok, &owned_arg));
+    ASSERT_EQ((void *)&counter, owned_arg);
+    ASSERT_EQ(CMN_ERR_INVAL,
+              cmn_backend_post_task_owned(app, NULL, &owned_arg));
+    ASSERT_EQ((void *)&counter, owned_arg);
+    ASSERT_EQ(CMN_ERR_INVAL,
+              cmn_backend_post_task_owned(app, mock_owned_task_ok, NULL));
+    ASSERT_EQ(CMN_SUCCESS,
+              cmn_backend_post_task_owned(app, mock_owned_task_ok, &owned_arg));
+    ASSERT_EQ((void *)NULL, owned_arg);
+  }
 
   ASSERT_EQ(CMN_SUCCESS, cmn_app_destroy(&app));
   PASS();

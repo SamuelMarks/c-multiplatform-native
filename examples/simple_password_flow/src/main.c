@@ -21,13 +21,41 @@
 CMN_NO_DISCARD cmn_error_e app_main(void);
 
 /**
- * @brief Preserves the first non-zero integer status code during teardown.
- * @param cur Previously accumulated status code.
- * @param next Newly observed status code.
- * @return `cur` if non-zero, otherwise `next`.
+ * @brief Final teardown stage destroying router, window, and application
+ * handles.
+ * @param router_ptr Address of router handle (may point to NULL).
+ * @param win_ptr Address of window handle (may point to NULL).
+ * @param app_ptr Address of app handle (may point to NULL).
+ * @param prev_rc Accumulated status from earlier teardown stages.
+ * @return First non-success teardown error, or `CMN_SUCCESS`.
  */
-static int calc_main_acc_err(int cur, int next) {
-  return (cur != 0) ? cur : next;
+static CMN_NO_DISCARD cmn_error_e
+app_handles_core_destroy(cmn_router_t **router_ptr, cmn_window_t **win_ptr,
+                         cmn_app_t **app_ptr, cmn_error_e prev_rc) {
+  cmn_error_e rtr_rc =
+      (*router_ptr != NULL) ? cmn_router_destroy(router_ptr) : CMN_SUCCESS;
+  cmn_error_e win_rc =
+      (*win_ptr != NULL) ? cmn_window_destroy(win_ptr) : CMN_SUCCESS;
+  cmn_error_e app_rc =
+      (*app_ptr != NULL) ? cmn_app_destroy(app_ptr) : CMN_SUCCESS;
+  return cmn_error_combine(
+      prev_rc, cmn_error_combine(rtr_rc, cmn_error_combine(win_rc, app_rc)));
+}
+
+/**
+ * @brief Intermediate teardown stage cleaning up welcome view state.
+ * @param router_ptr Address of router handle (may point to NULL).
+ * @param win_ptr Address of window handle (may point to NULL).
+ * @param app_ptr Address of app handle (may point to NULL).
+ * @param prev_rc Accumulated status from earlier teardown stages.
+ * @return First non-success teardown error, or `CMN_SUCCESS`.
+ */
+static CMN_NO_DISCARD cmn_error_e
+app_handles_welcome_destroy(cmn_router_t **router_ptr, cmn_window_t **win_ptr,
+                            cmn_app_t **app_ptr, cmn_error_e prev_rc) {
+  return app_handles_core_destroy(
+      router_ptr, win_ptr, app_ptr,
+      cmn_error_combine(prev_rc, welcome_view_cleanup(0)));
 }
 
 /**
@@ -37,30 +65,11 @@ static int calc_main_acc_err(int cur, int next) {
  * @param app_ptr Address of app handle (may point to NULL).
  * @return First non-success teardown error, or `CMN_SUCCESS`.
  */
-static cmn_error_e app_handles_destroy(cmn_router_t **router_ptr,
-                                       cmn_window_t **win_ptr,
-                                       cmn_app_t **app_ptr) {
-  int acc = 0;
-  cmn_error_e c_rc;
-
-  c_rc = login_view_cleanup(0);
-  if (c_rc != CMN_SUCCESS) {
-    return c_rc;
-  }
-  c_rc = welcome_view_cleanup(0);
-  if (c_rc != CMN_SUCCESS) {
-    return c_rc;
-  }
-  if (*router_ptr != NULL) {
-    acc = calc_main_acc_err(acc, (int)cmn_router_destroy(router_ptr));
-  }
-  if (*win_ptr != NULL) {
-    acc = calc_main_acc_err(acc, (int)cmn_window_destroy(win_ptr));
-  }
-  if (*app_ptr != NULL) {
-    acc = calc_main_acc_err(acc, (int)cmn_app_destroy(app_ptr));
-  }
-  return (cmn_error_e)acc;
+static CMN_NO_DISCARD cmn_error_e app_handles_destroy(cmn_router_t **router_ptr,
+                                                      cmn_window_t **win_ptr,
+                                                      cmn_app_t **app_ptr) {
+  return app_handles_welcome_destroy(router_ptr, win_ptr, app_ptr,
+                                     login_view_cleanup(0));
 }
 
 cmn_error_e app_main(void) {
@@ -116,8 +125,6 @@ cmn_error_e app_main(void) {
   if (rc != CMN_SUCCESS) {
     goto cleanup;
   }
-
-  return app_handles_destroy(&router, &win, &app);
 
 cleanup: {
   return cmn_error_combine(rc, app_handles_destroy(&router, &win, &app));

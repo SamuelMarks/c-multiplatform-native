@@ -1444,6 +1444,7 @@ cmn_error_e cmn_popup_create(cmn_popup_t **out_popup) {
  */
 cmn_error_e cmn_popup_add_item(cmn_popup_t *popup, const char *text) {
   uint32_t slot;
+  cmn_error_e rc;
   if (!is_valid_kind(popup, CMN_WIDGET_KIND_POPUP) || text == NULL) {
     return CMN_ERR_INVAL;
   }
@@ -1451,10 +1452,12 @@ cmn_error_e cmn_popup_add_item(cmn_popup_t *popup, const char *text) {
     return CMN_ERR_NOMEM;
   }
   slot = popup->count;
+  rc = cmn_strcpy_s(popup->items[slot], sizeof(popup->items[slot]), text);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
   popup->count++;
-  return sync_after_op(
-      cmn_strcpy_s(popup->items[slot], sizeof(popup->items[slot]), text),
-      &popup->base);
+  return cmn_backend_widget_sync(&popup->base);
 }
 
 /**
@@ -1658,6 +1661,7 @@ cmn_error_e cmn_combo_get_text(const cmn_combo_t *combo,
  */
 cmn_error_e cmn_combo_add_item(cmn_combo_t *combo, const char *text) {
   uint32_t slot;
+  cmn_error_e rc;
   if (!is_valid_kind(combo, CMN_WIDGET_KIND_COMBO) || text == NULL) {
     return CMN_ERR_INVAL;
   }
@@ -1665,10 +1669,12 @@ cmn_error_e cmn_combo_add_item(cmn_combo_t *combo, const char *text) {
     return CMN_ERR_NOMEM;
   }
   slot = combo->count;
+  rc = cmn_strcpy_s(combo->items[slot], sizeof(combo->items[slot]), text);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
   combo->count++;
-  return sync_after_op(
-      cmn_strcpy_s(combo->items[slot], sizeof(combo->items[slot]), text),
-      &combo->base);
+  return cmn_backend_widget_sync(&combo->base);
 }
 
 /**
@@ -1810,6 +1816,7 @@ cmn_error_e cmn_listbox_create(cmn_listbox_t **out_listbox) {
  */
 cmn_error_e cmn_listbox_add_item(cmn_listbox_t *listbox, const char *text) {
   uint32_t slot;
+  cmn_error_e rc;
   if (!is_valid_kind(listbox, CMN_WIDGET_KIND_LISTBOX) || text == NULL) {
     return CMN_ERR_INVAL;
   }
@@ -1817,11 +1824,13 @@ cmn_error_e cmn_listbox_add_item(cmn_listbox_t *listbox, const char *text) {
     return CMN_ERR_NOMEM;
   }
   slot = listbox->count;
+  rc = cmn_strcpy_s(listbox->items[slot], sizeof(listbox->items[slot]), text);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
   listbox->checked[slot] = CMN_FALSE;
   listbox->count++;
-  return sync_after_op(
-      cmn_strcpy_s(listbox->items[slot], sizeof(listbox->items[slot]), text),
-      &listbox->base);
+  return cmn_backend_widget_sync(&listbox->base);
 }
 
 /**
@@ -2216,6 +2225,7 @@ cmn_error_e cmn_tableview_create(cmn_tableview_t **out_tableview) {
 cmn_error_e cmn_tableview_add_column(cmn_tableview_t *tableview,
                                      const char *title, int width) {
   uint32_t slot;
+  cmn_error_e rc;
   if (!is_valid_kind(tableview, CMN_WIDGET_KIND_TABLEVIEW) || title == NULL ||
       width <= 0) {
     return CMN_ERR_INVAL;
@@ -2224,13 +2234,16 @@ cmn_error_e cmn_tableview_add_column(cmn_tableview_t *tableview,
     return CMN_ERR_NOMEM;
   }
   slot = tableview->col_count;
+  rc = cmn_strcpy_s(tableview->col_titles[slot],
+                    sizeof(tableview->col_titles[slot]), title);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
   tableview->col_widths[slot] = width;
   tableview->col_min_widths[slot] = 0;
   tableview->col_max_widths[slot] = width * 4;
   tableview->col_count++;
-  return sync_after_op(cmn_strcpy_s(tableview->col_titles[slot],
-                                    sizeof(tableview->col_titles[slot]), title),
-                       &tableview->base);
+  return cmn_backend_widget_sync(&tableview->base);
 }
 
 /**
@@ -2639,12 +2652,18 @@ cmn_error_e cmn_webview_create(cmn_webview_t **out_webview) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_webview_navigate(cmn_webview_t *webview, const char *url) {
+  char next_url[512];
+  cmn_error_e rc;
   if (!is_valid_kind(webview, CMN_WIDGET_KIND_WEBVIEW) || url == NULL) {
     return CMN_ERR_INVAL;
   }
+  rc = cmn_strcpy_s(next_url, sizeof(next_url), url);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
   memcpy(webview->prev_url, webview->url, sizeof(webview->prev_url));
-  return sync_after_op(cmn_strcpy_s(webview->url, sizeof(webview->url), url),
-                       &webview->base);
+  memcpy(webview->url, next_url, sizeof(webview->url));
+  return cmn_backend_widget_sync(&webview->base);
 }
 
 /**
@@ -2855,6 +2874,7 @@ cmn_error_e cmn_tabs_create(cmn_tabs_t **out_tabs) {
 cmn_error_e cmn_tabs_add_tab(cmn_tabs_t *tabs, const char *title,
                              void *content) {
   uint32_t slot;
+  cmn_error_e rc;
   if (!is_valid_kind(tabs, CMN_WIDGET_KIND_TABS) || title == NULL) {
     return CMN_ERR_INVAL;
   }
@@ -2862,11 +2882,13 @@ cmn_error_e cmn_tabs_add_tab(cmn_tabs_t *tabs, const char *title,
     return CMN_ERR_NOMEM;
   }
   slot = tabs->count;
+  rc = cmn_strcpy_s(tabs->titles[slot], sizeof(tabs->titles[slot]), title);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
   tabs->contents[slot] = content;
   tabs->count++;
-  return sync_after_op(
-      cmn_strcpy_s(tabs->titles[slot], sizeof(tabs->titles[slot]), title),
-      &tabs->base);
+  return cmn_backend_widget_sync(&tabs->base);
 }
 
 /**
@@ -4026,14 +4048,21 @@ cmn_error_e cmn_textbox_clipboard_ops(cmn_textbox_t *textbox,
 cmn_error_e cmn_textview_set_font(cmn_textview_t *textview, const char *family,
                                   double size, uint32_t style_mask) {
   cmn_widget_header_t *hdr;
+  char next_family[64];
+  cmn_error_e rc;
   if (!is_valid_kind(textview, CMN_WIDGET_KIND_TEXTVIEW) || family == NULL ||
       size <= 0.0) {
     return CMN_ERR_INVAL;
   }
+  rc = cmn_strcpy_s(next_family, sizeof(next_family), family);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
   hdr = (cmn_widget_header_t *)textview;
+  memcpy(hdr->font_family, next_family, sizeof(hdr->font_family));
   hdr->font_size = size;
   hdr->font_style_mask = style_mask;
-  return cmn_strcpy_s(hdr->font_family, sizeof(hdr->font_family), family);
+  return CMN_SUCCESS;
 }
 
 /**

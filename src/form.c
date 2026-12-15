@@ -483,17 +483,16 @@ cmn_error_e cmn_form_create(cmn_form_t **out_form) {
 }
 
 /**
- * @brief Destroys `*ctrl_ptr` and combines its status with a primary `cfc_rc`
- * failure.
+ * @brief Destroys `*ctrl_ptr` and combines its status with a primary
+ * `cmn_error_e` failure.
  * @param ctrl_ptr Non-NULL address of `cfc_form_control_t *` to destroy.
- * @param cfc_rc Primary `cfc_error_e` to map and preserve.
- * @return Mapped `cmn_error_e`.
+ * @param primary_rc Primary `cmn_error_e` to preserve.
+ * @return Combined `cmn_error_e`.
  */
 static CMN_NO_DISCARD cmn_error_e
-cmn_form_rollback_ctrl(cfc_form_control_t **ctrl_ptr, cfc_error_e cfc_rc) {
+cmn_form_rollback_ctrl(cfc_form_control_t **ctrl_ptr, cmn_error_e primary_rc) {
   return cmn_error_combine(
-      cmn_error_map_cfc(cfc_rc),
-      cmn_error_map_cfc(cfc_form_control_destroy(ctrl_ptr)));
+      primary_rc, cmn_error_map_cfc(cfc_form_control_destroy(ctrl_ptr)));
 }
 
 /**
@@ -518,7 +517,6 @@ cmn_error_e cmn_form_add_named_input(cmn_form_t *form, const char *name,
   cfc_form_control_t *ctrl = NULL;
   cmn_form_field_t *slot;
   cmn_error_e rc;
-  cfc_error_e cfc_rc;
 
   if (form == NULL || name == NULL || name[0] == '\0') {
     return CMN_ERR_INVAL;
@@ -537,19 +535,20 @@ cmn_error_e cmn_form_add_named_input(cmn_form_t *form, const char *name,
 
   memset(&init_val, 0, sizeof(init_val));
   init_val.str_val = (char *)(size_t)init_text;
-  cfc_rc =
-      cfc_form_control_create(init_val, CFC_SIGNAL_TYPE_STRING, NULL, &ctrl);
-  if (cfc_rc != CFC_OK) {
-    return cmn_error_map_cfc(cfc_rc);
-  }
-
-  cfc_rc = cfc_form_control_bind_cva(ctrl, &cva);
-  if (cfc_rc != CFC_OK) {
-    return cmn_form_rollback_ctrl(&ctrl, cfc_rc);
+  rc = cmn_error_map_cfc(
+      cfc_form_control_create(init_val, CFC_SIGNAL_TYPE_STRING, NULL, &ctrl));
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
 
   slot = &form->fields[form->field_count];
   memset(slot, 0, sizeof(*slot));
+
+  rc = cmn_error_map_cfc(cfc_form_control_bind_cva(ctrl, &cva));
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
+
   slot->widget = textbox;
   slot->kind = CMN_WIDGET_KIND_TEXTBOX;
   slot->cfc_ctrl = ctrl;
@@ -557,15 +556,16 @@ cmn_error_e cmn_form_add_named_input(cmn_form_t *form, const char *name,
   slot->userdata = userdata;
   slot->validators_armed = 0;
 
-  cfc_rc = cfc_form_control_add_validator(
-      ctrl, cmn_form_textbox_validator_trampoline, slot);
-  if (cfc_rc != CFC_OK) {
-    return cmn_form_rollback_ctrl(&ctrl, cfc_rc);
+  rc = cmn_error_map_cfc(cfc_form_control_add_validator(
+      ctrl, cmn_form_textbox_validator_trampoline, slot));
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
 
-  cfc_rc = cfc_form_group_add_control(form->cfc_group, name, ctrl);
-  if (cfc_rc != CFC_OK) {
-    return cmn_form_rollback_ctrl(&ctrl, cfc_rc);
+  rc = cmn_error_map_cfc(
+      cfc_form_group_add_control(form->cfc_group, name, ctrl));
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
 
   slot->validators_armed = 1;
@@ -574,6 +574,10 @@ cmn_error_e cmn_form_add_named_input(cmn_form_t *form, const char *name,
     *out_field = slot;
   }
   return CMN_SUCCESS;
+
+cleanup:
+  memset(slot, 0, sizeof(*slot));
+  return cmn_form_rollback_ctrl(&ctrl, rc);
 }
 
 /**
@@ -629,7 +633,6 @@ cmn_error_e cmn_form_add_checkbox(cmn_form_t *form, const char *name,
   cfc_form_control_t *ctrl = NULL;
   cmn_form_field_t *slot;
   cmn_error_e rc;
-  cfc_error_e cfc_rc;
 
   if (form == NULL || name == NULL || name[0] == '\0') {
     return CMN_ERR_INVAL;
@@ -644,26 +647,29 @@ cmn_error_e cmn_form_add_checkbox(cmn_form_t *form, const char *name,
 
   memset(&init_val, 0, sizeof(init_val));
   init_val.bool_val = (checkbox->state == CMN_CHECK_ON) ? CFC_TRUE : CFC_FALSE;
-  cfc_rc = cfc_form_control_create(init_val, CFC_SIGNAL_TYPE_BOOL, NULL, &ctrl);
-  if (cfc_rc != CFC_OK) {
-    return cmn_error_map_cfc(cfc_rc);
+  rc = cmn_error_map_cfc(
+      cfc_form_control_create(init_val, CFC_SIGNAL_TYPE_BOOL, NULL, &ctrl));
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
 
-  cfc_rc = cfc_form_control_bind_cva(ctrl, &cva);
-  if (cfc_rc != CFC_OK) {
-    return cmn_form_rollback_ctrl(&ctrl, cfc_rc);
+  rc = cmn_error_map_cfc(cfc_form_control_bind_cva(ctrl, &cva));
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
 
   if (required == CMN_TRUE) {
-    cfc_rc = cfc_form_control_add_validator(ctrl, cfc_validator_required, NULL);
-    if (cfc_rc != CFC_OK) {
-      return cmn_form_rollback_ctrl(&ctrl, cfc_rc);
+    rc = cmn_error_map_cfc(
+        cfc_form_control_add_validator(ctrl, cfc_validator_required, NULL));
+    if (rc != CMN_SUCCESS) {
+      goto cleanup;
     }
   }
 
-  cfc_rc = cfc_form_group_add_control(form->cfc_group, name, ctrl);
-  if (cfc_rc != CFC_OK) {
-    return cmn_form_rollback_ctrl(&ctrl, cfc_rc);
+  rc = cmn_error_map_cfc(
+      cfc_form_group_add_control(form->cfc_group, name, ctrl));
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
 
   slot = &form->fields[form->field_count];
@@ -677,6 +683,8 @@ cmn_error_e cmn_form_add_checkbox(cmn_form_t *form, const char *name,
     *out_field = slot;
   }
   return CMN_SUCCESS;
+
+cleanup: { return cmn_form_rollback_ctrl(&ctrl, rc); }
 }
 
 /**
@@ -698,7 +706,6 @@ cmn_error_e cmn_form_add_slider(cmn_form_t *form, const char *name,
   cfc_form_control_t *ctrl = NULL;
   cmn_form_field_t *slot;
   cmn_error_e rc;
-  cfc_error_e cfc_rc;
 
   if (form == NULL || name == NULL || name[0] == '\0' || min_val > max_val) {
     return CMN_ERR_INVAL;
@@ -713,19 +720,20 @@ cmn_error_e cmn_form_add_slider(cmn_form_t *form, const char *name,
 
   memset(&init_val, 0, sizeof(init_val));
   init_val.f64_val = slider->value;
-  cfc_rc =
-      cfc_form_control_create(init_val, CFC_SIGNAL_TYPE_FLOAT64, NULL, &ctrl);
-  if (cfc_rc != CFC_OK) {
-    return cmn_error_map_cfc(cfc_rc);
-  }
-
-  cfc_rc = cfc_form_control_bind_cva(ctrl, &cva);
-  if (cfc_rc != CFC_OK) {
-    return cmn_form_rollback_ctrl(&ctrl, cfc_rc);
+  rc = cmn_error_map_cfc(
+      cfc_form_control_create(init_val, CFC_SIGNAL_TYPE_FLOAT64, NULL, &ctrl));
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
 
   slot = &form->fields[form->field_count];
   memset(slot, 0, sizeof(*slot));
+
+  rc = cmn_error_map_cfc(cfc_form_control_bind_cva(ctrl, &cva));
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
+
   slot->widget = slider;
   slot->kind = CMN_WIDGET_KIND_SLIDER;
   slot->cfc_ctrl = ctrl;
@@ -733,15 +741,16 @@ cmn_error_e cmn_form_add_slider(cmn_form_t *form, const char *name,
   slot->slider_range.max_val = max_val;
   slot->validators_armed = 1;
 
-  cfc_rc = cfc_form_control_add_validator(ctrl, cfc_validator_range_float64,
-                                          &slot->slider_range);
-  if (cfc_rc != CFC_OK) {
-    return cmn_form_rollback_ctrl(&ctrl, cfc_rc);
+  rc = cmn_error_map_cfc(cfc_form_control_add_validator(
+      ctrl, cfc_validator_range_float64, &slot->slider_range));
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
 
-  cfc_rc = cfc_form_group_add_control(form->cfc_group, name, ctrl);
-  if (cfc_rc != CFC_OK) {
-    return cmn_form_rollback_ctrl(&ctrl, cfc_rc);
+  rc = cmn_error_map_cfc(
+      cfc_form_group_add_control(form->cfc_group, name, ctrl));
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
 
   form->field_count += 1u;
@@ -749,6 +758,10 @@ cmn_error_e cmn_form_add_slider(cmn_form_t *form, const char *name,
     *out_field = slot;
   }
   return CMN_SUCCESS;
+
+cleanup:
+  memset(slot, 0, sizeof(*slot));
+  return cmn_form_rollback_ctrl(&ctrl, rc);
 }
 
 /**
@@ -1095,7 +1108,7 @@ cmn_error_e cmn_wizard_add_page(cmn_wizard_t *wizard, cmn_form_t *page_form) {
   cfc_signal_payload_u init_val;
   cmn_wizard_page_entry_t *entry;
   char page_id[8];
-  cfc_error_e cfc_rc;
+  cmn_error_e rc;
 
   if (wizard == NULL || page_form == NULL) {
     return CMN_ERR_INVAL;
@@ -1106,54 +1119,57 @@ cmn_error_e cmn_wizard_add_page(cmn_wizard_t *wizard, cmn_form_t *page_form) {
 
   memset(&grp_cfg, 0, sizeof(grp_cfg));
   grp_cfg.owns_children = CFC_TRUE;
-  cfc_rc = cfc_form_group_create(&grp_cfg, &step_group);
-  if (cfc_rc != CFC_OK) {
-    return cmn_error_map_cfc(cfc_rc);
-  }
-
-  memset(&init_val, 0, sizeof(init_val));
-  cfc_rc = cfc_form_control_create(init_val, CFC_SIGNAL_TYPE_INT32, NULL,
-                                   &step_ctrl);
-  if (cfc_rc != CFC_OK) {
-    return cmn_error_combine(
-        cmn_error_map_cfc(cfc_rc),
-        cmn_error_map_cfc(cfc_form_group_destroy(&step_group)));
+  rc = cmn_error_map_cfc(cfc_form_group_create(&grp_cfg, &step_group));
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
 
   entry = &wizard->pages[wizard->page_count];
+  memset(entry, 0, sizeof(*entry));
+
+  memset(&init_val, 0, sizeof(init_val));
+  rc = cmn_error_map_cfc(cfc_form_control_create(
+      init_val, CFC_SIGNAL_TYPE_INT32, NULL, &step_ctrl));
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
+
   entry->page_form = page_form;
   entry->armed = 0;
 
-  cfc_rc = cfc_form_control_add_validator(
-      step_ctrl, cmn_wizard_step_validator_trampoline, entry);
-  if (cfc_rc != CFC_OK) {
-    return cmn_error_combine(
-        cmn_form_rollback_ctrl(&step_ctrl, cfc_rc),
-        cmn_error_map_cfc(cfc_form_group_destroy(&step_group)));
+  rc = cmn_error_map_cfc(cfc_form_control_add_validator(
+      step_ctrl, cmn_wizard_step_validator_trampoline, entry));
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
 
-  cfc_rc = cfc_form_group_add_control(step_group, "step", step_ctrl);
-  if (cfc_rc != CFC_OK) {
-    return cmn_error_combine(
-        cmn_form_rollback_ctrl(&step_ctrl, cfc_rc),
-        cmn_error_map_cfc(cfc_form_group_destroy(&step_group)));
+  rc = cmn_error_map_cfc(
+      cfc_form_group_add_control(step_group, "step", step_ctrl));
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
+  step_ctrl = NULL;
 
   page_id[0] = '_';
   page_id[1] = 'p';
   page_id[2] = (char)('0' + (int)((wizard->page_count / 10u) % 10u));
   page_id[3] = (char)('0' + (int)(wizard->page_count % 10u));
   page_id[4] = '\0';
-  cfc_rc = cfc_wizard_add_page(wizard->cfc_wizard, page_id, step_group);
-  if (cfc_rc != CFC_OK) {
-    return cmn_error_combine(
-        cmn_error_map_cfc(cfc_rc),
-        cmn_error_map_cfc(cfc_form_group_destroy(&step_group)));
+  rc = cmn_error_map_cfc(
+      cfc_wizard_add_page(wizard->cfc_wizard, page_id, step_group));
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
 
   entry->armed = 1;
   wizard->page_count += 1u;
   return CMN_SUCCESS;
+
+cleanup:
+  memset(entry, 0, sizeof(*entry));
+  return cmn_error_combine(
+      cmn_form_rollback_ctrl(&step_ctrl, rc),
+      cmn_error_map_cfc(cfc_form_group_destroy(&step_group)));
 }
 
 /**

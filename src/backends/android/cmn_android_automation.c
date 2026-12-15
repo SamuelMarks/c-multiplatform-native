@@ -36,13 +36,19 @@ cmn_error_e cmn_android_set_jvm(JavaVM *vm, jint *out_version) {
  * @brief JNI entry point invoked when the native library is loaded by Android.
  * @param vm Pointer to the JavaVM instance.
  * @param reserved Reserved pointer.
- * @return `CMN_SUCCESS` on success.
+ * @return `JNI_VERSION_1_6` on success, or `JNI_ERR` on failure.
  */
-JNIEXPORT cmn_error_e JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
+JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
+  jint ver = JNI_ERR;
+  cmn_error_e rc;
   if (reserved != NULL && vm == NULL) {
-    return CMN_ERR_INVAL;
+    return JNI_ERR;
   }
-  return cmn_android_set_jvm(vm, NULL);
+  rc = cmn_android_set_jvm(vm, &ver);
+  if (rc != CMN_SUCCESS) {
+    return (rc == CMN_SUCCESS) ? ver : JNI_ERR;
+  }
+  return ver;
 }
 
 /**
@@ -142,61 +148,134 @@ cmn_error_e cmn_automation_capture_screenshot(cmn_window_t *win,
   }
 
   bitmapConfigClass = (*env)->FindClass(env, "android/graphics/Bitmap$Config");
+  if (bitmapConfigClass == NULL || (*env)->ExceptionCheck(env)) {
+    err = CMN_ERR_IO;
+    goto cleanup;
+  }
   argb8888Field = (*env)->GetStaticFieldID(env, bitmapConfigClass, "ARGB_8888",
                                            "Landroid/graphics/Bitmap$Config;");
+  if (argb8888Field == NULL || (*env)->ExceptionCheck(env)) {
+    err = CMN_ERR_IO;
+    goto cleanup;
+  }
   argb8888Obj =
       (*env)->GetStaticObjectField(env, bitmapConfigClass, argb8888Field);
+  if (argb8888Obj == NULL || (*env)->ExceptionCheck(env)) {
+    err = CMN_ERR_IO;
+    goto cleanup;
+  }
 
   bitmapClass = (*env)->FindClass(env, "android/graphics/Bitmap");
+  if (bitmapClass == NULL || (*env)->ExceptionCheck(env)) {
+    err = CMN_ERR_IO;
+    goto cleanup;
+  }
   createBitmapMethod = (*env)->GetStaticMethodID(
       env, bitmapClass, "createBitmap",
       "(IILandroid/graphics/Bitmap$Config;)Landroid/graphics/Bitmap;");
+  if (createBitmapMethod == NULL || (*env)->ExceptionCheck(env)) {
+    err = CMN_ERR_IO;
+    goto cleanup;
+  }
   bitmapObj = (*env)->CallStaticObjectMethod(
       env, bitmapClass, createBitmapMethod, width, height, argb8888Obj);
-  if (bitmapObj == NULL) {
+  if (bitmapObj == NULL || (*env)->ExceptionCheck(env)) {
     err = CMN_ERR_NOMEM;
     goto cleanup;
   }
 
   canvasClass = (*env)->FindClass(env, "android/graphics/Canvas");
+  if (canvasClass == NULL || (*env)->ExceptionCheck(env)) {
+    err = CMN_ERR_IO;
+    goto cleanup;
+  }
   canvasConstructor = (*env)->GetMethodID(env, canvasClass, "<init>",
                                           "(Landroid/graphics/Bitmap;)V");
+  if (canvasConstructor == NULL || (*env)->ExceptionCheck(env)) {
+    err = CMN_ERR_IO;
+    goto cleanup;
+  }
   canvasObj = (*env)->NewObject(env, canvasClass, canvasConstructor, bitmapObj);
+  if (canvasObj == NULL || (*env)->ExceptionCheck(env)) {
+    err = CMN_ERR_NOMEM;
+    goto cleanup;
+  }
 
   drawMethod = (*env)->GetMethodID(env, viewClass, "draw",
                                    "(Landroid/graphics/Canvas;)V");
+  if (drawMethod == NULL || (*env)->ExceptionCheck(env)) {
+    err = CMN_ERR_IO;
+    goto cleanup;
+  }
   (*env)->CallVoidMethod(env, decorViewObj, drawMethod, canvasObj);
+  if ((*env)->ExceptionCheck(env)) {
+    err = CMN_ERR_IO;
+    goto cleanup;
+  }
 
   fileOutputStreamClass = (*env)->FindClass(env, "java/io/FileOutputStream");
+  if (fileOutputStreamClass == NULL || (*env)->ExceptionCheck(env)) {
+    err = CMN_ERR_IO;
+    goto cleanup;
+  }
   fosConstructor = (*env)->GetMethodID(env, fileOutputStreamClass, "<init>",
                                        "(Ljava/lang/String;)V");
+  if (fosConstructor == NULL || (*env)->ExceptionCheck(env)) {
+    err = CMN_ERR_IO;
+    goto cleanup;
+  }
   pathString = (*env)->NewStringUTF(env, out_filepath);
+  if (pathString == NULL || (*env)->ExceptionCheck(env)) {
+    err = CMN_ERR_NOMEM;
+    goto cleanup;
+  }
   fosObj =
       (*env)->NewObject(env, fileOutputStreamClass, fosConstructor, pathString);
-
-  if ((*env)->ExceptionCheck(env)) {
-    (*env)->ExceptionClear(env);
+  if (fosObj == NULL || (*env)->ExceptionCheck(env)) {
     err = CMN_ERR_IO;
     goto cleanup;
   }
 
   compressFormatClass =
       (*env)->FindClass(env, "android/graphics/Bitmap$CompressFormat");
+  if (compressFormatClass == NULL || (*env)->ExceptionCheck(env)) {
+    err = CMN_ERR_IO;
+    goto cleanup;
+  }
   pngField =
       (*env)->GetStaticFieldID(env, compressFormatClass, "PNG",
                                "Landroid/graphics/Bitmap$CompressFormat;");
+  if (pngField == NULL || (*env)->ExceptionCheck(env)) {
+    err = CMN_ERR_IO;
+    goto cleanup;
+  }
   pngObj = (*env)->GetStaticObjectField(env, compressFormatClass, pngField);
+  if (pngObj == NULL || (*env)->ExceptionCheck(env)) {
+    err = CMN_ERR_IO;
+    goto cleanup;
+  }
 
   compressMethod = (*env)->GetMethodID(
       env, bitmapClass, "compress",
       "(Landroid/graphics/Bitmap$CompressFormat;ILjava/io/OutputStream;)Z");
+  if (compressMethod == NULL || (*env)->ExceptionCheck(env)) {
+    err = CMN_ERR_IO;
+    goto cleanup;
+  }
   success = (*env)->CallBooleanMethod(env, bitmapObj, compressMethod, pngObj,
                                       100, fosObj);
+  if ((*env)->ExceptionCheck(env)) {
+    err = CMN_ERR_IO;
+    goto cleanup;
+  }
 
   closeMethod = (*env)->GetMethodID(env, fileOutputStreamClass, "close", "()V");
+  if (closeMethod == NULL || (*env)->ExceptionCheck(env)) {
+    err = CMN_ERR_IO;
+    goto cleanup;
+  }
   (*env)->CallVoidMethod(env, fosObj, closeMethod);
   if ((*env)->ExceptionCheck(env)) {
-    (*env)->ExceptionClear(env);
     err = CMN_ERR_IO;
     goto cleanup;
   }
@@ -206,6 +285,9 @@ cmn_error_e cmn_automation_capture_screenshot(cmn_window_t *win,
   }
 
 cleanup:
+  if ((*env)->ExceptionCheck(env)) {
+    (*env)->ExceptionClear(env);
+  }
   if (pathString)
     (*env)->DeleteLocalRef(env, pathString);
   if (fosObj)

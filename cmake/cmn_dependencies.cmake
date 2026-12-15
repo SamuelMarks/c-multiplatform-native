@@ -329,6 +329,18 @@ foreach(_dep_tgt
     cmn_configure_dep_target(${_dep_tgt})
 endforeach()
 
+if(DEFINED cdd_c_SOURCE_DIR AND EXISTS "${cdd_c_SOURCE_DIR}/src/classes/parse/cdd_token.h")
+    file(READ "${cdd_c_SOURCE_DIR}/src/classes/parse/cdd_token.h" _cmn_cdd_tok_hdr)
+    if(NOT _cmn_cdd_tok_hdr MATCHES "CDD_TOKEN_UNKNOWN")
+        foreach(_cdd_tgt c_cdd c_cdd_transform)
+            if(TARGET ${_cdd_tgt})
+                target_compile_definitions(${_cdd_tgt} PRIVATE "CDD_TOKEN_UNKNOWN=CDD_TOKEN_OTHER")
+            endif()
+        endforeach()
+    endif()
+    unset(_cmn_cdd_tok_hdr)
+endif()
+
 if(NOT _CMN_IS_MSVC_FRONTEND AND NOT _CMN_IS_WATCOM)
     if(TARGET sqlite3)
         target_compile_options(sqlite3 PRIVATE "-w")

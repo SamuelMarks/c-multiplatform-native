@@ -1,6 +1,7 @@
 /* clang-format off */
 #include "cmn/app.h"
 #include "cmn/memory.h"
+#include "cmn_internal.h"
 #import <UIKit/UIKit.h>
 /* clang-format on */
 
@@ -77,6 +78,54 @@ cmn_error_e cmn_app_destroy(cmn_app_t **app) {
   return cmn_free((void **)app);
 }
 
+#ifndef CMN_TESTING
+/**
+ * @brief Executes a queued UI task on the iOS main queue and halts the app loop
+ * on failure.
+ * @param app Active iOS application instance.
+ * @param task Callback to invoke.
+ * @param ud Opaque payload passed to `task`.
+ * @return Status code returned by `task`.
+ */
+static cmn_error_e
+ios_async_task_destroy(cmn_app_t *app, cmn_error_e (*task)(void *), void *ud) {
+  cmn_error_e task_rc = task(ud);
+  if (task_rc != CMN_SUCCESS) {
+    app->is_running = 0;
+    return task_rc;
+  }
+  return CMN_SUCCESS;
+}
+#endif
+
+/**
+ * @brief Posts a task to the native UI thread and clears `*inout_userdata` once
+ * ownership has been transferred to synchronous execution or the native queue.
+ * @param app Non-NULL application instance.
+ * @param task Non-NULL task callback to execute on the UI thread.
+ * @param inout_userdata Non-NULL pointer to opaque user payload pointer; set to
+ * `NULL` once `task` runs or is enqueued, or left intact on enqueue failure.
+ * @return CMN_SUCCESS on success, error code otherwise.
+ */
+cmn_error_e cmn_backend_post_task_owned(cmn_app_t *app,
+                                        cmn_error_e (*task)(void *),
+                                        void **inout_userdata) {
+  void *ud;
+  if (app == NULL || task == NULL || inout_userdata == NULL) {
+    return CMN_ERR_INVAL;
+  }
+  ud = *inout_userdata;
+  *inout_userdata = NULL;
+#ifdef CMN_TESTING
+  return task(ud);
+#else
+  dispatch_async(dispatch_get_main_queue(), ^{
+    ios_async_task_destroy(app, task, ud);
+  });
+  return CMN_SUCCESS;
+#endif
+}
+
 /**
  * @brief Posts a task to be executed on the main UI thread.
  * @param app The application instance.
@@ -86,14 +135,6 @@ cmn_error_e cmn_app_destroy(cmn_app_t **app) {
  */
 cmn_error_e cmn_app_post_task(cmn_app_t *app, cmn_error_e (*task)(void *),
                               void *userdata) {
-  if (app == NULL || task == NULL) {
-    return CMN_ERR_INVAL;
-  }
-  dispatch_async(dispatch_get_main_queue(), ^{
-    cmn_error_e task_rc = task(userdata);
-    if (task_rc != CMN_SUCCESS) {
-      app->is_running = 0;
-    }
-  });
-  return CMN_SUCCESS;
+  void *ud = userdata;
+  return cmn_backend_post_task_owned(app, task, &ud);
 }

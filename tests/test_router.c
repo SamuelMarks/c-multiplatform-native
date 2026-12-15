@@ -607,7 +607,7 @@ TEST test_router_advanced_cfc_and_predictive_back(void) {
               cmn_router_register(r_bad, "/bogus", factory_capture_params,
                                   &cap_bogus));
     ASSERT_EQ(CMN_ERR_INVAL, cmn_router_navigate(r_bad, "/bogus"));
-    ASSERT_EQ(CMN_ERR_INVAL, cmn_router_destroy(&r_bad));
+    ASSERT_EQ(CMN_SUCCESS, cmn_router_destroy(&r_bad));
     ASSERT(r_bad == NULL);
     ASSERT_EQ(CMN_SUCCESS, cmn_vbox_destroy(&vb_bad));
   }
@@ -691,7 +691,7 @@ TEST test_router_advanced_cfc_and_predictive_back(void) {
     ((uint32_t *)(void *)vb)[0] = 0x434D4E57u;
     ASSERT_EQ(CMN_SUCCESS, cmn_vbox_destroy(&vb));
   }
-  ASSERT_EQ(CMN_ERR_INVAL, cmn_router_destroy(&bad_host_router));
+  ASSERT_EQ(CMN_SUCCESS, cmn_router_destroy(&bad_host_router));
   ASSERT(bad_host_router == NULL);
 
   ASSERT_EQ(CMN_SUCCESS, cmn_router_destroy(&router));
@@ -740,6 +740,34 @@ TEST test_router_navigate_oom(void) {
 }
 
 /**
+ * @brief Verifies that a view mount failure cleanly destroys the factory view
+ * and rolls back router navigation state without leaking or corrupting state.
+ * @return Greatest test result code.
+ */
+TEST test_router_mount_failure_rollback(void) {
+  cmn_router_t *router = NULL;
+  cmn_button_t *non_container = NULL;
+  const char *cur_path = NULL;
+  struct captured_route_params_s cap;
+
+  memset(&cap, 0, sizeof(cap));
+  cap.create_widget = 1;
+
+  ASSERT_EQ(CMN_SUCCESS, cmn_button_create(&non_container));
+  ASSERT_EQ(CMN_SUCCESS, cmn_router_create(non_container, &router));
+  ASSERT_EQ(CMN_SUCCESS,
+            cmn_router_register(router, "/home", factory_capture_params, &cap));
+
+  ASSERT_EQ(CMN_ERR_INVAL, cmn_router_navigate(router, "/home"));
+  ASSERT_EQ(CMN_SUCCESS, cmn_router_get_current_path(router, &cur_path));
+  ASSERT_STR_EQ("", cur_path);
+
+  ASSERT_EQ(CMN_SUCCESS, cmn_router_destroy(&router));
+  ASSERT_EQ(CMN_SUCCESS, cmn_button_destroy(&non_container));
+  PASS();
+}
+
+/**
  * @brief Test suite for router operations.
  */
 SUITE(router_suite) {
@@ -751,4 +779,5 @@ SUITE(router_suite) {
   RUN_TEST(test_router_param_matching);
   RUN_TEST(test_router_advanced_cfc_and_predictive_back);
   RUN_TEST(test_router_navigate_oom);
+  RUN_TEST(test_router_mount_failure_rollback);
 }

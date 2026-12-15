@@ -101,6 +101,7 @@ cmn_error_e cmn_window_create(cmn_app_t *app, cmn_window_t **out_window) {
   if (app == NULL || out_window == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_window = NULL;
 
   rc = cmn_calloc(1, sizeof(cmn_window_t), (void **)&win);
   if (rc != CMN_SUCCESS) {
@@ -109,6 +110,9 @@ cmn_error_e cmn_window_create(cmn_app_t *app, cmn_window_t **out_window) {
 
   rc = cmn_widget_header_init(&win->base, CMN_WIDGET_KIND_WINDOW,
                               destroy_window_adapter);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   @autoreleasepool {
     win->ui_window =
@@ -121,6 +125,8 @@ cmn_error_e cmn_window_create(cmn_app_t *app, cmn_window_t **out_window) {
 
   *out_window = win;
   return CMN_SUCCESS;
+
+cleanup: { return cmn_error_combine(rc, cmn_free((void **)&win)); }
 }
 
 /**
@@ -165,6 +171,9 @@ cmn_error_e cmn_window_destroy(cmn_window_t **window) {
   }
   @autoreleasepool {
     (*window)->ui_window.hidden = YES;
+    (*window)->ui_window.rootViewController = nil;
+    (*window)->root_vc = nil;
+    (*window)->ui_window = nil;
   }
   return cmn_free((void **)window);
 }
@@ -183,6 +192,7 @@ cmn_error_e cmn_vbox_create(cmn_vbox_t **out_vbox) {
   if (out_vbox == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_vbox = NULL;
 
   rc = cmn_calloc(1, sizeof(cmn_vbox_t), (void **)&vbox);
   if (rc != CMN_SUCCESS) {
@@ -191,6 +201,9 @@ cmn_error_e cmn_vbox_create(cmn_vbox_t **out_vbox) {
 
   rc = cmn_widget_header_init(&vbox->base, CMN_WIDGET_KIND_VBOX,
                               destroy_vbox_adapter);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   @autoreleasepool {
     vbox->ui_stackview = [[UIStackView alloc] init];
@@ -203,6 +216,8 @@ cmn_error_e cmn_vbox_create(cmn_vbox_t **out_vbox) {
 
   *out_vbox = vbox;
   return CMN_SUCCESS;
+
+cleanup: { return cmn_error_combine(rc, cmn_free((void **)&vbox)); }
 }
 
 /**
@@ -216,6 +231,7 @@ cmn_error_e cmn_vbox_destroy(cmn_vbox_t **vbox) {
   }
   @autoreleasepool {
     [(*vbox)->ui_stackview removeFromSuperview];
+    (*vbox)->ui_stackview = nil;
   }
   return cmn_free((void **)vbox);
 }
@@ -232,6 +248,7 @@ cmn_error_e cmn_hbox_create(cmn_hbox_t **out_hbox) {
   if (out_hbox == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_hbox = NULL;
 
   rc = cmn_calloc(1, sizeof(cmn_hbox_t), (void **)&hbox);
   if (rc != CMN_SUCCESS) {
@@ -240,6 +257,9 @@ cmn_error_e cmn_hbox_create(cmn_hbox_t **out_hbox) {
 
   rc = cmn_widget_header_init(&hbox->base, CMN_WIDGET_KIND_HBOX,
                               destroy_hbox_adapter);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   @autoreleasepool {
     hbox->ui_stackview = [[UIStackView alloc] init];
@@ -252,6 +272,8 @@ cmn_error_e cmn_hbox_create(cmn_hbox_t **out_hbox) {
 
   *out_hbox = hbox;
   return CMN_SUCCESS;
+
+cleanup: { return cmn_error_combine(rc, cmn_free((void **)&hbox)); }
 }
 
 /**
@@ -265,6 +287,7 @@ cmn_error_e cmn_hbox_destroy(cmn_hbox_t **hbox) {
   }
   @autoreleasepool {
     [(*hbox)->ui_stackview removeFromSuperview];
+    (*hbox)->ui_stackview = nil;
   }
   return cmn_free((void **)hbox);
 }
@@ -310,6 +333,7 @@ cmn_error_e cmn_button_create(cmn_button_t **out_button) {
   if (out_button == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_button = NULL;
 
   rc = cmn_calloc(1, sizeof(cmn_button_t), (void **)&btn);
   if (rc != CMN_SUCCESS) {
@@ -318,6 +342,9 @@ cmn_error_e cmn_button_create(cmn_button_t **out_button) {
 
   rc = cmn_widget_header_init(&btn->base, CMN_WIDGET_KIND_BUTTON,
                               destroy_button_adapter);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   @autoreleasepool {
     btn->ui_button = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -334,6 +361,8 @@ cmn_error_e cmn_button_create(cmn_button_t **out_button) {
 
   *out_button = btn;
   return CMN_SUCCESS;
+
+cleanup: { return cmn_error_combine(rc, cmn_free((void **)&btn)); }
 }
 
 /**
@@ -397,10 +426,15 @@ cmn_error_e cmn_button_destroy(cmn_button_t **button) {
   }
   @autoreleasepool {
     ((CmnButtonTarget *)(*button)->target).cmn_button = NULL;
+    [(*button)->ui_button removeTarget:nil
+                                action:NULL
+                      forControlEvents:UIControlEventAllEvents];
     [(*button)->ui_button removeFromSuperview];
 #if !__has_feature(objc_arc)
     [(*button)->target release];
 #endif
+    (*button)->ui_button = nil;
+    (*button)->target = nil;
   }
   return cmn_free((void **)button);
 }
@@ -417,6 +451,7 @@ cmn_error_e cmn_label_create(cmn_label_t **out_label) {
   if (out_label == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_label = NULL;
 
   rc = cmn_calloc(1, sizeof(cmn_label_t), (void **)&lbl);
   if (rc != CMN_SUCCESS) {
@@ -425,6 +460,9 @@ cmn_error_e cmn_label_create(cmn_label_t **out_label) {
 
   rc = cmn_widget_header_init(&lbl->base, CMN_WIDGET_KIND_LABEL,
                               destroy_label_adapter);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   @autoreleasepool {
     lbl->ui_label = [[UILabel alloc] init];
@@ -434,6 +472,8 @@ cmn_error_e cmn_label_create(cmn_label_t **out_label) {
 
   *out_label = lbl;
   return CMN_SUCCESS;
+
+cleanup: { return cmn_error_combine(rc, cmn_free((void **)&lbl)); }
 }
 
 /**
@@ -463,6 +503,7 @@ cmn_error_e cmn_label_destroy(cmn_label_t **label) {
   }
   @autoreleasepool {
     [(*label)->ui_label removeFromSuperview];
+    (*label)->ui_label = nil;
   }
   return cmn_free((void **)label);
 }
@@ -479,6 +520,7 @@ cmn_error_e cmn_textbox_create(cmn_textbox_t **out_textbox) {
   if (out_textbox == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_textbox = NULL;
 
   rc = cmn_calloc(1, sizeof(cmn_textbox_t), (void **)&tb);
   if (rc != CMN_SUCCESS) {
@@ -487,6 +529,9 @@ cmn_error_e cmn_textbox_create(cmn_textbox_t **out_textbox) {
 
   rc = cmn_widget_header_init(&tb->base, CMN_WIDGET_KIND_TEXTBOX,
                               destroy_textbox_adapter);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   @autoreleasepool {
     tb->ui_textfield = [[UITextField alloc] init];
@@ -496,6 +541,8 @@ cmn_error_e cmn_textbox_create(cmn_textbox_t **out_textbox) {
 
   *out_textbox = tb;
   return CMN_SUCCESS;
+
+cleanup: { return cmn_error_combine(rc, cmn_free((void **)&tb)); }
 }
 
 /**
@@ -569,6 +616,7 @@ cmn_error_e cmn_textbox_destroy(cmn_textbox_t **textbox) {
   }
   @autoreleasepool {
     [(*textbox)->ui_textfield removeFromSuperview];
+    (*textbox)->ui_textfield = nil;
   }
   return cmn_free((void **)textbox);
 }
@@ -600,6 +648,7 @@ cmn_error_e cmn_textview_create(cmn_textview_t **out_textview) {
   if (out_textview == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_textview = NULL;
 
   rc = cmn_calloc(1, sizeof(cmn_textview_t), (void **)&tv);
   if (rc != CMN_SUCCESS) {
@@ -608,6 +657,9 @@ cmn_error_e cmn_textview_create(cmn_textview_t **out_textview) {
 
   rc = cmn_widget_header_init(&tv->base, CMN_WIDGET_KIND_TEXTVIEW,
                               destroy_textview_adapter);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   @autoreleasepool {
     tv->ui_textview = [[UITextView alloc] init];
@@ -617,6 +669,8 @@ cmn_error_e cmn_textview_create(cmn_textview_t **out_textview) {
 
   *out_textview = tv;
   return CMN_SUCCESS;
+
+cleanup: { return cmn_error_combine(rc, cmn_free((void **)&tv)); }
 }
 
 /**
@@ -694,6 +748,7 @@ cmn_error_e cmn_textview_destroy(cmn_textview_t **textview) {
   }
   @autoreleasepool {
     [(*textview)->ui_textview removeFromSuperview];
+    (*textview)->ui_textview = nil;
   }
   return cmn_free((void **)textview);
 }
@@ -718,11 +773,11 @@ cmn_error_e cmn_widget_set_parent(void *parent, void *child) {
 
   rc = cmn_widget_get_kind(parent, &parent_kind);
   if (rc != CMN_SUCCESS) {
-    return CMN_ERR_INVAL;
+    return rc;
   }
   rc = cmn_widget_get_kind(child, &child_kind);
   if (rc != CMN_SUCCESS) {
-    return CMN_ERR_INVAL;
+    return rc;
   }
 
   @autoreleasepool {

@@ -1,6 +1,7 @@
 /* clang-format off */
 #include "cmn/app.h"
 #include "cmn/memory.h"
+#include "cmn_internal.h"
 #include <stdlib.h>
 #ifdef CMN_HAS_GTK3
 #include <gtk/gtk.h>
@@ -115,6 +116,7 @@ cmn_error_e cmn_app_destroy(cmn_app_t **app) {
   return cmn_free((void **)app);
 }
 
+#if !defined(CMN_TESTING) && defined(CMN_HAS_GTK3)
 /**
  * @brief Heap-allocated task payload for GTK3 idle dispatch.
  */
@@ -130,18 +132,53 @@ struct task_data {
  */
 static cmn_error_e cmn_linux_idle_task(void *user_data) {
   struct task_data *td = (struct task_data *)user_data;
-  cmn_error_e rc = CMN_SUCCESS;
-  if (td != NULL) {
-    cmn_error_e free_rc;
-    if (td->task != NULL) {
-      rc = td->task(td->userdata);
-    }
-    free_rc = cmn_free((void **)&td);
-    if (rc == CMN_SUCCESS) {
-      rc = free_rc;
-    }
+  if (td == NULL) {
+    return CMN_SUCCESS;
   }
-  return rc;
+  if (td->task != NULL) {
+    cmn_error_e (*task_fn)(void *) = td->task;
+    void *ud = td->userdata;
+    return cmn_error_combine(task_fn(ud), cmn_free((void **)&td));
+  }
+  return cmn_free((void **)&td);
+}
+#endif
+
+/**
+ * @brief Posts a task to the native UI thread and clears `*inout_userdata` once
+ * ownership has been transferred to synchronous execution or the native queue.
+ * @param app Non-NULL application instance.
+ * @param task Non-NULL task callback to execute on the UI thread.
+ * @param inout_userdata Non-NULL pointer to opaque user payload pointer; set to
+ * `NULL` once `task` runs or is enqueued, or left intact on enqueue failure.
+ * @return CMN_SUCCESS on success, error code otherwise.
+ */
+cmn_error_e cmn_backend_post_task_owned(cmn_app_t *app,
+                                        cmn_error_e (*task)(void *),
+                                        void **inout_userdata) {
+  void *ud;
+  if (app == NULL || task == NULL || inout_userdata == NULL) {
+    return CMN_ERR_INVAL;
+  }
+
+#if !defined(CMN_TESTING) && defined(CMN_HAS_GTK3)
+  if (app->has_display) {
+    struct task_data *td = NULL;
+    cmn_error_e rc = cmn_malloc(sizeof(struct task_data), (void **)&td);
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
+    ud = *inout_userdata;
+    *inout_userdata = NULL;
+    td->task = task;
+    td->userdata = ud;
+    g_idle_add((GSourceFunc)cmn_linux_idle_task, td);
+    return CMN_SUCCESS;
+  }
+#endif
+  ud = *inout_userdata;
+  *inout_userdata = NULL;
+  return task(ud);
 }
 
 /**
@@ -153,26 +190,8 @@ static cmn_error_e cmn_linux_idle_task(void *user_data) {
  */
 cmn_error_e cmn_app_post_task(cmn_app_t *app, cmn_error_e (*task)(void *),
                               void *userdata) {
-  struct task_data *td = NULL;
-  cmn_error_e rc;
-  if (app == NULL || task == NULL) {
-    return CMN_ERR_INVAL;
-  }
-
-  rc = cmn_malloc(sizeof(struct task_data), (void **)&td);
-  if (rc != CMN_SUCCESS) {
-    return rc;
-  }
-  td->task = task;
-  td->userdata = userdata;
-
-#if !defined(CMN_TESTING) && defined(CMN_HAS_GTK3)
-  if (app->has_display) {
-    g_idle_add((GSourceFunc)cmn_linux_idle_task, td);
-    return CMN_SUCCESS;
-  }
-#endif
-  return cmn_linux_idle_task(td);
+  void *ud = userdata;
+  return cmn_backend_post_task_owned(app, task, &ud);
 }
 
 #if defined(CMN_TESTING) && defined(__APPLE__)

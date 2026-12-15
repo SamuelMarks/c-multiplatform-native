@@ -3822,6 +3822,11 @@ cmn_error_e cmn_screenshot_write_web_html(int scene_id,
       "<button style=\"width:180px\">Sign in / Sign up</button></div>"};
   static const char *const suffix = "</body></html>";
   FILE *fp = NULL;
+  size_t len_a;
+  size_t len_b;
+  size_t len_body;
+  size_t len_suf;
+  cmn_error_e rc = CMN_SUCCESS;
 
   if (scene_id < 0 || scene_id >= CMN_SCREENSHOT_SCENE_COUNT ||
       html_filepath == NULL || html_filepath[0] == '\0') {
@@ -3838,15 +3843,23 @@ cmn_error_e cmn_screenshot_write_web_html(int scene_id,
     return CMN_ERR_IO;
   }
 #endif
-  if (fwrite(prefix_a, 1, strlen(prefix_a), fp) == 0 ||
-      fwrite(prefix_b, 1, strlen(prefix_b), fp) == 0 ||
-      fwrite(bodies[scene_id], 1, strlen(bodies[scene_id]), fp) == 0 ||
-      fwrite(suffix, 1, strlen(suffix), fp) == 0) {
-    fclose(fp);
-    return CMN_ERR_IO;
+  len_a = strlen(prefix_a);
+  len_b = strlen(prefix_b);
+  len_body = strlen(bodies[scene_id]);
+  len_suf = strlen(suffix);
+  if (fwrite(prefix_a, 1u, len_a, fp) != len_a ||
+      fwrite(prefix_b, 1u, len_b, fp) != len_b ||
+      fwrite(bodies[scene_id], 1u, len_body, fp) != len_body ||
+      fwrite(suffix, 1u, len_suf, fp) != len_suf) {
+    rc = CMN_ERR_IO;
+    goto cleanup;
   }
-  fclose(fp);
-  return CMN_SUCCESS;
+
+cleanup:
+  if (fclose(fp) != 0 && rc == CMN_SUCCESS) {
+    rc = CMN_ERR_IO;
+  }
+  return rc;
 }
 
 #if !defined(_WIN32)

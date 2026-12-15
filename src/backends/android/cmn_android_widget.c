@@ -24,6 +24,8 @@ cmn_error_e cmn_mock_textbox_get_text_set(int fail) {
 
 /** @brief Global JavaVM pointer initialized on `JNI_OnLoad`. */
 extern JavaVM *g_cmn_jvm;
+/** @brief Optional global reference to the active Android Activity context. */
+static jobject g_android_activity = NULL;
 
 /**
  * @brief Polymorphic destructor adapter for `cmn_window_t`.
@@ -155,6 +157,7 @@ cmn_error_e cmn_window_create(cmn_app_t *app, cmn_window_t **out_window) {
   if (app == NULL || out_window == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_window = NULL;
 
   rc = cmn_calloc(1, sizeof(cmn_window_t), (void **)&win);
   if (rc != CMN_SUCCESS) {
@@ -163,9 +166,14 @@ cmn_error_e cmn_window_create(cmn_app_t *app, cmn_window_t **out_window) {
 
   rc = cmn_widget_header_init(&win->base, CMN_WIDGET_KIND_WINDOW,
                               destroy_window_adapter);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   *out_window = win;
   return CMN_SUCCESS;
+
+cleanup: { return cmn_error_combine(rc, cmn_free((void **)&win)); }
 }
 
 /**
@@ -180,6 +188,7 @@ cmn_error_e cmn_window_set_title(cmn_window_t *window, const char *title) {
   jclass activity_class;
   jmethodID set_title_mid;
   jstring title_str;
+  cmn_error_e rc;
 
   if (window == NULL || title == NULL) {
     return CMN_ERR_INVAL;
@@ -188,8 +197,9 @@ cmn_error_e cmn_window_set_title(cmn_window_t *window, const char *title) {
     return CMN_SUCCESS;
   }
 
-  if (get_env(&env, &is_attached) != CMN_SUCCESS) {
-    return CMN_ERR_IO;
+  rc = get_env(&env, &is_attached);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
 
   activity_class = (*env)->GetObjectClass(env, window->activity);
@@ -217,29 +227,47 @@ cmn_error_e cmn_window_show(cmn_window_t *window) {
 }
 
 /**
+ * @brief Releases a non-NULL JNI global reference and clears `*ref_ptr`.
+ * @param ref_ptr Non-NULL pointer to a `jobject` global reference.
+ * @return CMN_SUCCESS on success, error code otherwise.
+ */
+static cmn_error_e android_release_global_ref(jobject *ref_ptr) {
+  JNIEnv *env = NULL;
+  int is_attached = 0;
+  cmn_error_e rc;
+
+  if (ref_ptr == NULL || *ref_ptr == NULL) {
+    return CMN_SUCCESS;
+  }
+  rc = get_env(&env, &is_attached);
+  if (rc != CMN_SUCCESS) {
+    *ref_ptr = NULL;
+    return rc;
+  }
+  (*env)->DeleteGlobalRef(env, *ref_ptr);
+  *ref_ptr = NULL;
+  return detach_env(is_attached);
+}
+
+/**
  * @brief Destroys a window and frees its memory.
  * @param window Pointer to the window pointer to destroy.
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_window_destroy(cmn_window_t **window) {
-  JNIEnv *env;
-  int is_attached;
-  cmn_error_e rc = CMN_SUCCESS;
-  cmn_error_e free_rc;
+  jobject ref;
 
   if (window == NULL || *window == NULL) {
     return CMN_ERR_INVAL;
   }
 
-  if ((*window)->activity) {
-    if (get_env(&env, &is_attached) == CMN_SUCCESS) {
-      (*env)->DeleteGlobalRef(env, (*window)->activity);
-      rc = detach_env(is_attached);
-    }
+  ref = (*window)->activity;
+  (*window)->activity = NULL;
+  if (g_android_activity == ref) {
+    g_android_activity = NULL;
   }
-
-  free_rc = cmn_free((void **)window);
-  return rc != CMN_SUCCESS ? rc : free_rc;
+  return cmn_error_combine(android_release_global_ref(&ref),
+                           cmn_free((void **)window));
 }
 
 /* --- Layouts --- */
@@ -256,6 +284,7 @@ cmn_error_e cmn_vbox_create(cmn_vbox_t **out_vbox) {
   if (out_vbox == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_vbox = NULL;
 
   rc = cmn_calloc(1, sizeof(cmn_vbox_t), (void **)&vbox);
   if (rc != CMN_SUCCESS) {
@@ -264,9 +293,14 @@ cmn_error_e cmn_vbox_create(cmn_vbox_t **out_vbox) {
 
   rc = cmn_widget_header_init(&vbox->base, CMN_WIDGET_KIND_VBOX,
                               destroy_vbox_adapter);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   *out_vbox = vbox;
   return CMN_SUCCESS;
+
+cleanup: { return cmn_error_combine(rc, cmn_free((void **)&vbox)); }
 }
 
 /**
@@ -275,10 +309,14 @@ cmn_error_e cmn_vbox_create(cmn_vbox_t **out_vbox) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_vbox_destroy(cmn_vbox_t **vbox) {
+  jobject ref;
   if (vbox == NULL || *vbox == NULL) {
     return CMN_ERR_INVAL;
   }
-  return cmn_free((void **)vbox);
+  ref = (*vbox)->linear_layout;
+  (*vbox)->linear_layout = NULL;
+  return cmn_error_combine(android_release_global_ref(&ref),
+                           cmn_free((void **)vbox));
 }
 
 /**
@@ -293,6 +331,7 @@ cmn_error_e cmn_hbox_create(cmn_hbox_t **out_hbox) {
   if (out_hbox == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_hbox = NULL;
 
   rc = cmn_calloc(1, sizeof(cmn_hbox_t), (void **)&hbox);
   if (rc != CMN_SUCCESS) {
@@ -301,9 +340,14 @@ cmn_error_e cmn_hbox_create(cmn_hbox_t **out_hbox) {
 
   rc = cmn_widget_header_init(&hbox->base, CMN_WIDGET_KIND_HBOX,
                               destroy_hbox_adapter);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   *out_hbox = hbox;
   return CMN_SUCCESS;
+
+cleanup: { return cmn_error_combine(rc, cmn_free((void **)&hbox)); }
 }
 
 /**
@@ -312,10 +356,14 @@ cmn_error_e cmn_hbox_create(cmn_hbox_t **out_hbox) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_hbox_destroy(cmn_hbox_t **hbox) {
+  jobject ref;
   if (hbox == NULL || *hbox == NULL) {
     return CMN_ERR_INVAL;
   }
-  return cmn_free((void **)hbox);
+  ref = (*hbox)->linear_layout;
+  (*hbox)->linear_layout = NULL;
+  return cmn_error_combine(android_release_global_ref(&ref),
+                           cmn_free((void **)hbox));
 }
 
 /* --- Widgets --- */
@@ -332,6 +380,7 @@ cmn_error_e cmn_button_create(cmn_button_t **out_button) {
   if (out_button == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_button = NULL;
 
   rc = cmn_calloc(1, sizeof(cmn_button_t), (void **)&btn);
   if (rc != CMN_SUCCESS) {
@@ -340,9 +389,14 @@ cmn_error_e cmn_button_create(cmn_button_t **out_button) {
 
   rc = cmn_widget_header_init(&btn->base, CMN_WIDGET_KIND_BUTTON,
                               destroy_button_adapter);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   *out_button = btn;
   return CMN_SUCCESS;
+
+cleanup: { return cmn_error_combine(rc, cmn_free((void **)&btn)); }
 }
 
 /**
@@ -397,10 +451,14 @@ cmn_error_e cmn_button_trigger_click(cmn_button_t *button) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_button_destroy(cmn_button_t **button) {
+  jobject ref;
   if (button == NULL || *button == NULL) {
     return CMN_ERR_INVAL;
   }
-  return cmn_free((void **)button);
+  ref = (*button)->button_view;
+  (*button)->button_view = NULL;
+  return cmn_error_combine(android_release_global_ref(&ref),
+                           cmn_free((void **)button));
 }
 
 /**
@@ -415,6 +473,7 @@ cmn_error_e cmn_label_create(cmn_label_t **out_label) {
   if (out_label == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_label = NULL;
 
   rc = cmn_calloc(1, sizeof(cmn_label_t), (void **)&lbl);
   if (rc != CMN_SUCCESS) {
@@ -423,9 +482,14 @@ cmn_error_e cmn_label_create(cmn_label_t **out_label) {
 
   rc = cmn_widget_header_init(&lbl->base, CMN_WIDGET_KIND_LABEL,
                               destroy_label_adapter);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   *out_label = lbl;
   return CMN_SUCCESS;
+
+cleanup: { return cmn_error_combine(rc, cmn_free((void **)&lbl)); }
 }
 
 /**
@@ -447,10 +511,14 @@ cmn_error_e cmn_label_set_text(cmn_label_t *label, const char *text) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_label_destroy(cmn_label_t **label) {
+  jobject ref;
   if (label == NULL || *label == NULL) {
     return CMN_ERR_INVAL;
   }
-  return cmn_free((void **)label);
+  ref = (*label)->text_view;
+  (*label)->text_view = NULL;
+  return cmn_error_combine(android_release_global_ref(&ref),
+                           cmn_free((void **)label));
 }
 
 /**
@@ -465,6 +533,7 @@ cmn_error_e cmn_textbox_create(cmn_textbox_t **out_textbox) {
   if (out_textbox == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_textbox = NULL;
 
   rc = cmn_calloc(1, sizeof(cmn_textbox_t), (void **)&tb);
   if (rc != CMN_SUCCESS) {
@@ -473,9 +542,14 @@ cmn_error_e cmn_textbox_create(cmn_textbox_t **out_textbox) {
 
   rc = cmn_widget_header_init(&tb->base, CMN_WIDGET_KIND_TEXTBOX,
                               destroy_textbox_adapter);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   *out_textbox = tb;
   return CMN_SUCCESS;
+
+cleanup: { return cmn_error_combine(rc, cmn_free((void **)&tb)); }
 }
 
 /**
@@ -529,10 +603,14 @@ cmn_error_e cmn_textbox_set_password(cmn_textbox_t *textbox, int is_password) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_textbox_destroy(cmn_textbox_t **textbox) {
+  jobject ref;
   if (textbox == NULL || *textbox == NULL) {
     return CMN_ERR_INVAL;
   }
-  return cmn_free((void **)textbox);
+  ref = (*textbox)->edit_text;
+  (*textbox)->edit_text = NULL;
+  return cmn_error_combine(android_release_global_ref(&ref),
+                           cmn_free((void **)textbox));
 }
 
 /* --- TextView --- */
@@ -562,6 +640,7 @@ cmn_error_e cmn_textview_create(cmn_textview_t **out_textview) {
   if (out_textview == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_textview = NULL;
 
   rc = cmn_calloc(1, sizeof(cmn_textview_t), (void **)&tv);
   if (rc != CMN_SUCCESS) {
@@ -570,9 +649,14 @@ cmn_error_e cmn_textview_create(cmn_textview_t **out_textview) {
 
   rc = cmn_widget_header_init(&tv->base, CMN_WIDGET_KIND_TEXTVIEW,
                               destroy_textview_adapter);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   *out_textview = tv;
   return CMN_SUCCESS;
+
+cleanup: { return cmn_error_combine(rc, cmn_free((void **)&tv)); }
 }
 
 /**
@@ -627,10 +711,19 @@ cmn_error_e cmn_textview_append_text(cmn_textview_t *textview,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_textview_destroy(cmn_textview_t **textview) {
+  jobject tv_ref;
+  jobject sv_ref;
   if (textview == NULL || *textview == NULL) {
     return CMN_ERR_INVAL;
   }
-  return cmn_free((void **)textview);
+  tv_ref = (*textview)->text_view;
+  sv_ref = (*textview)->scroll_view;
+  (*textview)->text_view = NULL;
+  (*textview)->scroll_view = NULL;
+  return cmn_error_combine(
+      cmn_error_combine(android_release_global_ref(&tv_ref),
+                        android_release_global_ref(&sv_ref)),
+      cmn_free((void **)textview));
 }
 
 /* --- Parent/Child Binding --- */
@@ -645,14 +738,17 @@ cmn_error_e cmn_textview_destroy(cmn_textview_t **textview) {
 cmn_error_e cmn_widget_set_parent(void *parent, void *child) {
   cmn_widget_kind_e parent_kind;
   cmn_widget_kind_e child_kind;
+  cmn_error_e rc;
   if (parent == NULL || child == NULL) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(parent, &parent_kind) != CMN_SUCCESS) {
-    return CMN_ERR_INVAL;
+  rc = cmn_widget_get_kind(parent, &parent_kind);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
-  if (cmn_widget_get_kind(child, &child_kind) != CMN_SUCCESS) {
-    return CMN_ERR_INVAL;
+  rc = cmn_widget_get_kind(child, &child_kind);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   if (parent_kind != CMN_WIDGET_KIND_WINDOW &&
       parent_kind != CMN_WIDGET_KIND_VBOX &&
@@ -989,24 +1085,28 @@ cmn_error_e cmn_backend_widget_init(cmn_widget_header_t *hdr) {
   default:
     break;
   }
-  if (cls != NULL && g_android_env != NULL && g_android_activity != NULL) {
-    jclass jcls = (*g_android_env)->FindClass(g_android_env, cls);
+  if (cls != NULL && g_android_activity != NULL) {
+    JNIEnv *env = NULL;
+    int is_attached = 0;
+    jclass jcls;
+    cmn_error_e rc = get_env(&env, &is_attached);
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
+    jcls = (*env)->FindClass(env, cls);
     if (jcls != NULL) {
-      jmethodID ctor = (*g_android_env)
-                           ->GetMethodID(g_android_env, jcls, "<init>",
-                                         "(Landroid/content/Context;)V");
+      jmethodID ctor = (*env)->GetMethodID(env, jcls, "<init>",
+                                           "(Landroid/content/Context;)V");
       if (ctor != NULL) {
-        jobject local =
-            (*g_android_env)
-                ->NewObject(g_android_env, jcls, ctor, g_android_activity);
+        jobject local = (*env)->NewObject(env, jcls, ctor, g_android_activity);
         if (local != NULL) {
-          hdr->native_handle =
-              (void *)(*g_android_env)->NewGlobalRef(g_android_env, local);
-          (*g_android_env)->DeleteLocalRef(g_android_env, local);
+          hdr->native_handle = (void *)(*env)->NewGlobalRef(env, local);
+          (*env)->DeleteLocalRef(env, local);
         }
       }
-      (*g_android_env)->DeleteLocalRef(g_android_env, jcls);
+      (*env)->DeleteLocalRef(env, jcls);
     }
+    return detach_env(is_attached);
   }
   return CMN_SUCCESS;
 }
@@ -1029,13 +1129,11 @@ cmn_error_e cmn_backend_widget_sync(cmn_widget_header_t *hdr) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_backend_widget_cleanup(cmn_widget_header_t *hdr) {
+  jobject ref;
   if (hdr == NULL) {
     return CMN_ERR_INVAL;
   }
-  if (hdr->native_handle != NULL && g_android_env != NULL) {
-    (*g_android_env)
-        ->DeleteGlobalRef(g_android_env, (jobject)hdr->native_handle);
-    hdr->native_handle = NULL;
-  }
-  return CMN_SUCCESS;
+  ref = (jobject)hdr->native_handle;
+  hdr->native_handle = NULL;
+  return android_release_global_ref(&ref);
 }

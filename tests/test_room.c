@@ -206,9 +206,13 @@ static cmn_error_e custom_row_formatter(const c_orm_table_meta_t *meta,
  * @brief Populates 2-column metadata for `struct test_entity_s` (`id`, `name`).
  * @param meta Table metadata struct to initialize.
  * @param cols Array of at least 2 column descriptors.
+ * @return `CMN_SUCCESS` on success, or `CMN_ERR_INVAL` if inputs are NULL.
  */
-static void init_basic_test_meta(c_orm_table_meta_t *meta,
-                                 c_orm_column_meta_t *cols) {
+static cmn_error_e init_basic_test_meta(c_orm_table_meta_t *meta,
+                                        c_orm_column_meta_t *cols) {
+  if (meta == NULL || cols == NULL) {
+    return CMN_ERR_INVAL;
+  }
   memset(meta, 0, sizeof(*meta));
   memset(cols, 0, 2u * sizeof(c_orm_column_meta_t));
 
@@ -231,6 +235,7 @@ static void init_basic_test_meta(c_orm_table_meta_t *meta,
   meta->query_delete_by_pk = "DELETE FROM test_table WHERE id = ?";
   meta->query_select_by_pk = "SELECT id, name FROM test_table WHERE id = ?";
   meta->query_select_all = "SELECT id, name FROM test_table ORDER BY id ASC";
+  return CMN_SUCCESS;
 }
 
 /**
@@ -264,7 +269,7 @@ TEST test_room_basic_crud_and_sync(void) {
   size_t row_count = 0u;
   size_t pending_count = 99u;
 
-  init_basic_test_meta(&meta, cols);
+  ASSERT_EQ(CMN_SUCCESS, init_basic_test_meta(&meta, cols));
   memset(&in_entity, 0, sizeof(in_entity));
   memset(&out_entity, 0, sizeof(out_entity));
   memset(&json_entity, 0, sizeof(json_entity));
@@ -426,7 +431,7 @@ TEST test_room_nulls(void) {
   c_orm_db_t bad_orm;
   size_t cnt = 0u;
 
-  init_basic_test_meta(&meta, cols);
+  ASSERT_EQ(CMN_SUCCESS, init_basic_test_meta(&meta, cols));
   memset(&bad_meta, 0, sizeof(bad_meta));
   memset(&empty_meta, 0, sizeof(empty_meta));
   memset(&nullcols_meta, 0, sizeof(nullcols_meta));

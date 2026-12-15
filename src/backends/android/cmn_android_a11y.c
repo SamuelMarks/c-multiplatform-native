@@ -16,12 +16,14 @@
  */
 cmn_error_e cmn_a11y_set_role(void *widget, cmn_a11y_role_e role) {
   cmn_widget_kind_e kind;
+  cmn_error_e rc;
   if (widget == NULL || role < CMN_A11Y_ROLE_BUTTON ||
       role > CMN_A11Y_ROLE_DIALOG) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(widget, &kind) != CMN_SUCCESS) {
-    return CMN_ERR_INVAL;
+  rc = cmn_widget_get_kind(widget, &kind);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   return CMN_SUCCESS;
 }
@@ -34,11 +36,13 @@ cmn_error_e cmn_a11y_set_role(void *widget, cmn_a11y_role_e role) {
  */
 cmn_error_e cmn_a11y_set_label(void *widget, const char *label) {
   cmn_widget_kind_e kind;
+  cmn_error_e rc;
   if (widget == NULL || label == NULL) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(widget, &kind) != CMN_SUCCESS) {
-    return CMN_ERR_INVAL;
+  rc = cmn_widget_get_kind(widget, &kind);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   return CMN_SUCCESS;
 }
@@ -51,11 +55,13 @@ cmn_error_e cmn_a11y_set_label(void *widget, const char *label) {
  */
 cmn_error_e cmn_a11y_set_tabindex(void *widget, int index) {
   cmn_widget_kind_e kind;
+  cmn_error_e rc;
   if (widget == NULL) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(widget, &kind) != CMN_SUCCESS) {
-    return CMN_ERR_INVAL;
+  rc = cmn_widget_get_kind(widget, &kind);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   ((cmn_widget_header_t *)widget)->a11y_tabindex = index;
   return CMN_SUCCESS;

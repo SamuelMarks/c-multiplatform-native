@@ -31,17 +31,7 @@ static int g_linux_gtk_initialized = 0;
  * @return CMN_SUCCESS unless an unexpected internal failure occurred.
  */
 static cmn_error_e linux_check_map_rc(cmn_error_e rc) {
-  return (rc == CMN_ERR_NOMEM) ? rc : CMN_SUCCESS;
-}
-
-/**
- * @brief Combines two error codes, preserving the first failure encountered.
- * @param first Initial error code.
- * @param second Subsequent error code.
- * @return First non-success code, or CMN_SUCCESS.
- */
-static cmn_error_e linux_accum_err(cmn_error_e first, cmn_error_e second) {
-  return (first != CMN_SUCCESS) ? first : second;
+  return (rc == CMN_ERR_NOMEM || rc == CMN_ERR_IO) ? rc : CMN_SUCCESS;
 }
 
 /**
@@ -77,8 +67,39 @@ static cmn_error_e linux_has_display(int *out_has_display) {
     return CMN_ERR_INVAL;
   }
   rc = ensure_gtk_init();
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
   *out_has_display = (g_linux_gtk_initialized > 0) ? 1 : 0;
-  return rc;
+  return CMN_SUCCESS;
+}
+
+/**
+ * @brief Destroys a GTK widget handle (when display is active and non-sentinel)
+ * and removes its entry from the global handle map.
+ * @param native_w Native GTK widget or headless sentinel pointer.
+ * @param self_ptr Owning `cmn` widget struct pointer for sentinel detection.
+ * @return CMN_SUCCESS on success, or handle-map error code.
+ */
+static cmn_error_e linux_destroy_native_gtk_widget(GtkWidget *native_w,
+                                                   const void *self_ptr) {
+  int has_disp = 0;
+  cmn_error_e rc;
+  rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    return cmn_error_combine(
+        rc, linux_check_map_rc(cmn_handle_map_remove(native_w)));
+  }
+#ifdef CMN_HAS_GTK3
+  if (has_disp && native_w != NULL && (const void *)native_w != self_ptr) {
+    gtk_widget_destroy(native_w);
+  }
+#else
+  if (self_ptr == NULL) {
+    return CMN_ERR_INVAL;
+  }
+#endif
+  return linux_check_map_rc(cmn_handle_map_remove(native_w));
 }
 
 /**
@@ -248,6 +269,7 @@ cmn_error_e cmn_window_create(cmn_app_t *app, cmn_window_t **out_window) {
   if (app == NULL || out_window == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_window = NULL;
 
   rc = cmn_calloc(1, sizeof(cmn_window_t), (void **)&win);
   if (rc != CMN_SUCCESS) {
@@ -257,11 +279,11 @@ cmn_error_e cmn_window_create(cmn_app_t *app, cmn_window_t **out_window) {
   rc = cmn_widget_header_init(&win->base, CMN_WIDGET_KIND_WINDOW,
                               destroy_window_adapter);
   if (rc != CMN_SUCCESS) {
-    return rc;
+    goto cleanup;
   }
   rc = linux_has_display(&has_disp);
   if (rc != CMN_SUCCESS) {
-    return rc;
+    goto cleanup;
   }
 
 #ifdef CMN_HAS_GTK3
@@ -285,8 +307,21 @@ cmn_error_e cmn_window_create(cmn_app_t *app, cmn_window_t **out_window) {
 #endif
 
   rc = linux_check_map_rc(cmn_handle_map_add(win->window, win));
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
   *out_window = win;
-  return rc;
+  return CMN_SUCCESS;
+
+cleanup: {
+#ifdef CMN_HAS_GTK3
+  if (has_disp && win->window != NULL && win->window != (GtkWidget *)win) {
+    gtk_widget_destroy(win->window);
+    win->window = NULL;
+  }
+#endif
+  return cmn_error_combine(rc, cmn_free((void **)&win));
+}
 }
 
 /**
@@ -302,12 +337,15 @@ cmn_error_e cmn_window_set_title(cmn_window_t *window, const char *title) {
     return CMN_ERR_INVAL;
   }
   rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
 #ifdef CMN_HAS_GTK3
   if (has_disp && window->window != (GtkWidget *)window) {
     gtk_window_set_title(GTK_WINDOW(window->window), title);
   }
 #endif
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -324,6 +362,9 @@ cmn_error_e cmn_window_set_style(cmn_window_t *window,
     return CMN_ERR_INVAL;
   }
   rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
 #ifdef CMN_HAS_GTK3
   if (has_disp && window->window != (GtkWidget *)window) {
     if (style & CMN_WINDOW_STYLE_FRAMELESS) {
@@ -334,10 +375,10 @@ cmn_error_e cmn_window_set_style(cmn_window_t *window,
   }
 #else
   if (style == CMN_WINDOW_STYLE_DEFAULT) {
-    return rc;
+    return CMN_SUCCESS;
   }
 #endif
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -355,6 +396,9 @@ cmn_error_e cmn_window_set_fullscreen(cmn_window_t *window,
     return CMN_ERR_INVAL;
   }
   rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
 #ifdef CMN_HAS_GTK3
   if (has_disp && window->window != (GtkWidget *)window) {
     if (is_fullscreen) {
@@ -365,10 +409,10 @@ cmn_error_e cmn_window_set_fullscreen(cmn_window_t *window,
   }
 #else
   if (is_fullscreen) {
-    return rc;
+    return CMN_SUCCESS;
   }
 #endif
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -383,12 +427,15 @@ cmn_error_e cmn_window_maximize(cmn_window_t *window) {
     return CMN_ERR_INVAL;
   }
   rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
 #ifdef CMN_HAS_GTK3
   if (has_disp && window->window != (GtkWidget *)window) {
     gtk_window_maximize(GTK_WINDOW(window->window));
   }
 #endif
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -403,12 +450,15 @@ cmn_error_e cmn_window_minimize(cmn_window_t *window) {
     return CMN_ERR_INVAL;
   }
   rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
 #ifdef CMN_HAS_GTK3
   if (has_disp && window->window != (GtkWidget *)window) {
     gtk_window_iconify(GTK_WINDOW(window->window));
   }
 #endif
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -423,18 +473,21 @@ cmn_error_e cmn_display_get_count(int *out_count) {
     return CMN_ERR_INVAL;
   }
   rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
 #ifdef CMN_HAS_GTK3
   if (has_disp) {
     GdkDisplay *display = gdk_display_get_default();
     if (display) {
       int n_mon = gdk_display_get_n_monitors(display);
       *out_count = (n_mon > 0) ? n_mon : 1;
-      return rc;
+      return CMN_SUCCESS;
     }
   }
 #endif
   *out_count = 1;
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -452,16 +505,22 @@ cmn_error_e cmn_window_center_on_display(cmn_window_t *window,
     return CMN_ERR_INVAL;
   }
   rc = cmn_display_get_count(&count);
-  if (rc != CMN_SUCCESS || display_index < 0 || display_index >= count) {
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (display_index < 0 || display_index >= count) {
     return CMN_ERR_INVAL;
   }
   rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
 #ifdef CMN_HAS_GTK3
   if (has_disp && window->window != (GtkWidget *)window) {
     gtk_window_set_position(GTK_WINDOW(window->window), GTK_WIN_POS_CENTER);
   }
 #endif
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -477,15 +536,18 @@ cmn_error_e cmn_window_get_dpi_scale(cmn_window_t *window, float *out_scale) {
     return CMN_ERR_INVAL;
   }
   rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
 #ifdef CMN_HAS_GTK3
   if (has_disp && window->window != (GtkWidget *)window) {
     int sf = gtk_widget_get_scale_factor(window->window);
     *out_scale = (sf > 0) ? (float)sf : 1.0f;
-    return rc;
+    return CMN_SUCCESS;
   }
 #endif
   *out_scale = 1.0f;
-  return rc;
+  return CMN_SUCCESS;
 }
 
 #ifdef CMN_HAS_GTK3
@@ -562,16 +624,22 @@ static cmn_error_e linux_apply_layout_tree(GtkWidget *fixed_container,
       cmn_rect_t r = flex->children[i].computed_rect;
       rc = linux_apply_layout_tree(fixed_container, flex->children[i].widget,
                                    offset_x + r.x, offset_y + r.y);
+      if (rc != CMN_SUCCESS) {
+        return rc;
+      }
     }
-    return rc;
+    return CMN_SUCCESS;
   } else if (kind == CMN_WIDGET_KIND_GRID) {
     cmn_grid_t *grid = (cmn_grid_t *)node;
     for (i = 0; i < grid->child_count; ++i) {
       cmn_rect_t r = grid->children[i].computed_rect;
       rc = linux_apply_layout_tree(fixed_container, grid->children[i].widget,
                                    offset_x + r.x, offset_y + r.y);
+      if (rc != CMN_SUCCESS) {
+        return rc;
+      }
     }
-    return rc;
+    return CMN_SUCCESS;
   } else {
     GtkWidget *c_widget = NULL;
     GtkWidget *old_parent = NULL;
@@ -581,6 +649,9 @@ static cmn_error_e linux_apply_layout_tree(GtkWidget *fixed_container,
                            : (kind == CMN_WIDGET_KIND_TEXTVIEW ? 140 : 28);
 
     rc = linux_resolve_widget(node, kind, &c_widget);
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
 
     if (kind == CMN_WIDGET_KIND_TEXTBOX && c_widget != NULL) {
       gtk_editable_select_region(GTK_EDITABLE(c_widget), 0, 0);
@@ -606,10 +677,13 @@ static cmn_error_e linux_apply_layout_tree(GtkWidget *fixed_container,
       }
       if (kind >= CMN_WIDGET_KIND_CHECKBOX) {
         rc = cmn_backend_widget_sync((cmn_widget_header_t *)node);
+        if (rc != CMN_SUCCESS) {
+          return rc;
+        }
       }
     }
   }
-  return rc;
+  return CMN_SUCCESS;
 }
 #endif
 
@@ -625,6 +699,9 @@ cmn_error_e cmn_window_show(cmn_window_t *window) {
     return CMN_ERR_INVAL;
   }
   rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
 #ifdef CMN_HAS_GTK3
   if (has_disp && window->window != (GtkWidget *)window) {
     if (window->base.layout_root != NULL) {
@@ -643,11 +720,14 @@ cmn_error_e cmn_window_show(cmn_window_t *window) {
       }
       gtk_widget_set_size_request(child, win_w, win_h);
       rc = linux_apply_layout_tree(child, window->base.layout_root, 0, 0);
+      if (rc != CMN_SUCCESS) {
+        return rc;
+      }
     }
     gtk_widget_show_all(window->window);
   }
 #endif
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -656,21 +736,15 @@ cmn_error_e cmn_window_show(cmn_window_t *window) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_window_destroy(cmn_window_t **window) {
-  cmn_error_e rc;
-  int has_disp = 0;
+  GtkWidget *native_w;
+  const void *self_ptr;
   if (window == NULL || *window == NULL) {
     return CMN_ERR_INVAL;
   }
-  rc = linux_has_display(&has_disp);
-  rc = linux_accum_err(
-      rc, linux_check_map_rc(cmn_handle_map_remove((*window)->window)));
-#ifdef CMN_HAS_GTK3
-  if (has_disp && (*window)->window != NULL &&
-      (*window)->window != (GtkWidget *)(*window)) {
-    gtk_widget_destroy((*window)->window);
-  }
-#endif
-  return linux_accum_err(rc, cmn_free((void **)window));
+  native_w = (*window)->window;
+  self_ptr = *window;
+  return cmn_error_combine(linux_destroy_native_gtk_widget(native_w, self_ptr),
+                           cmn_free((void **)window));
 }
 
 /**
@@ -686,6 +760,9 @@ cmn_error_e cmn_dialog_show_modal(cmn_window_t *parent, cmn_window_t *modal) {
     return CMN_ERR_INVAL;
   }
   rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
 #ifdef CMN_HAS_GTK3
   if (has_disp && parent->window != (GtkWidget *)parent &&
       modal->window != (GtkWidget *)modal) {
@@ -695,7 +772,7 @@ cmn_error_e cmn_dialog_show_modal(cmn_window_t *parent, cmn_window_t *modal) {
     gtk_widget_show_all(modal->window);
   }
 #endif
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -711,6 +788,9 @@ cmn_error_e cmn_message_box_show(const char *title, const char *msg) {
     return CMN_ERR_INVAL;
   }
   rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
 #ifdef CMN_HAS_GTK3
   if (has_disp) {
     GtkWidget *dialog = gtk_message_dialog_new(
@@ -723,7 +803,7 @@ cmn_error_e cmn_message_box_show(const char *title, const char *msg) {
     gtk_widget_destroy(dialog);
   }
 #endif
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -747,11 +827,11 @@ cmn_error_e cmn_widget_set_parent(void *parent, void *child) {
 
   rc = cmn_widget_get_kind(parent, &parent_kind);
   if (rc != CMN_SUCCESS) {
-    return CMN_ERR_INVAL;
+    return rc;
   }
   rc = cmn_widget_get_kind(child, &child_kind);
   if (rc != CMN_SUCCESS) {
-    return CMN_ERR_INVAL;
+    return rc;
   }
 
   switch (parent_kind) {
@@ -808,8 +888,11 @@ cmn_error_e cmn_widget_set_parent(void *parent, void *child) {
   }
 
   rc = linux_has_display(&has_disp);
-  if (!has_disp || p_widget == NULL || c_widget == NULL) {
+  if (rc != CMN_SUCCESS) {
     return rc;
+  }
+  if (!has_disp || p_widget == NULL || c_widget == NULL) {
+    return CMN_SUCCESS;
   }
 #ifdef CMN_HAS_GTK3
   if (gtk_widget_get_parent(c_widget) != NULL) {
@@ -828,7 +911,7 @@ cmn_error_e cmn_widget_set_parent(void *parent, void *child) {
     gtk_container_add(GTK_CONTAINER(p_widget), c_widget);
   }
 #endif
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -844,6 +927,7 @@ cmn_error_e cmn_button_create(cmn_button_t **out_button) {
   if (out_button == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_button = NULL;
   rc = cmn_calloc(1, sizeof(cmn_button_t), (void **)&btn);
   if (rc != CMN_SUCCESS) {
     return rc;
@@ -851,8 +935,12 @@ cmn_error_e cmn_button_create(cmn_button_t **out_button) {
 
   rc = cmn_widget_header_init(&btn->base, CMN_WIDGET_KIND_BUTTON,
                               destroy_button_adapter);
-  if (rc == CMN_SUCCESS) {
-    rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
+  rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
 #ifdef CMN_HAS_GTK3
   if (has_disp) {
@@ -865,13 +953,23 @@ cmn_error_e cmn_button_create(cmn_button_t **out_button) {
 #else
   btn->button = (GtkWidget *)btn;
 #endif
-  if (rc != CMN_SUCCESS) {
-    return rc;
-  }
   rc = linux_check_map_rc(cmn_handle_map_add(btn->button, btn));
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   *out_button = btn;
-  return rc;
+  return CMN_SUCCESS;
+
+cleanup: {
+#ifdef CMN_HAS_GTK3
+  if (has_disp && btn->button != NULL && btn->button != (GtkWidget *)btn) {
+    gtk_widget_destroy(btn->button);
+    btn->button = NULL;
+  }
+#endif
+  return cmn_error_combine(rc, cmn_free((void **)&btn));
+}
 }
 
 /**
@@ -887,12 +985,15 @@ cmn_error_e cmn_button_set_text(cmn_button_t *button, const char *text) {
     return CMN_ERR_INVAL;
   }
   rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
 #ifdef CMN_HAS_GTK3
   if (has_disp && button->button != (GtkWidget *)button) {
     gtk_button_set_label(GTK_BUTTON(button->button), text);
   }
 #endif
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -931,21 +1032,15 @@ cmn_error_e cmn_button_trigger_click(cmn_button_t *button) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_button_destroy(cmn_button_t **button) {
-  cmn_error_e rc;
-  int has_disp = 0;
+  GtkWidget *native_w;
+  const void *self_ptr;
   if (button == NULL || *button == NULL) {
     return CMN_ERR_INVAL;
   }
-  rc = linux_has_display(&has_disp);
-  rc = linux_accum_err(
-      rc, linux_check_map_rc(cmn_handle_map_remove((*button)->button)));
-#ifdef CMN_HAS_GTK3
-  if (has_disp && (*button)->button != NULL &&
-      (*button)->button != (GtkWidget *)(*button)) {
-    gtk_widget_destroy((*button)->button);
-  }
-#endif
-  return linux_accum_err(rc, cmn_free((void **)button));
+  native_w = (*button)->button;
+  self_ptr = *button;
+  return cmn_error_combine(linux_destroy_native_gtk_widget(native_w, self_ptr),
+                           cmn_free((void **)button));
 }
 
 /**
@@ -961,6 +1056,7 @@ cmn_error_e cmn_label_create(cmn_label_t **out_label) {
   if (out_label == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_label = NULL;
   rc = cmn_calloc(1, sizeof(cmn_label_t), (void **)&lbl);
   if (rc != CMN_SUCCESS) {
     return rc;
@@ -968,8 +1064,12 @@ cmn_error_e cmn_label_create(cmn_label_t **out_label) {
 
   rc = cmn_widget_header_init(&lbl->base, CMN_WIDGET_KIND_LABEL,
                               destroy_label_adapter);
-  if (rc == CMN_SUCCESS) {
-    rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
+  rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
 #ifdef CMN_HAS_GTK3
   if (has_disp) {
@@ -982,12 +1082,22 @@ cmn_error_e cmn_label_create(cmn_label_t **out_label) {
 #else
   lbl->label = (GtkWidget *)lbl;
 #endif
-  if (rc != CMN_SUCCESS) {
-    return rc;
-  }
   rc = linux_check_map_rc(cmn_handle_map_add(lbl->label, lbl));
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
   *out_label = lbl;
-  return rc;
+  return CMN_SUCCESS;
+
+cleanup: {
+#ifdef CMN_HAS_GTK3
+  if (has_disp && lbl->label != NULL && lbl->label != (GtkWidget *)lbl) {
+    gtk_widget_destroy(lbl->label);
+    lbl->label = NULL;
+  }
+#endif
+  return cmn_error_combine(rc, cmn_free((void **)&lbl));
+}
 }
 
 /**
@@ -1003,12 +1113,15 @@ cmn_error_e cmn_label_set_text(cmn_label_t *label, const char *text) {
     return CMN_ERR_INVAL;
   }
   rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
 #ifdef CMN_HAS_GTK3
   if (has_disp && label->label != (GtkWidget *)label) {
     gtk_label_set_text(GTK_LABEL(label->label), text);
   }
 #endif
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -1017,21 +1130,15 @@ cmn_error_e cmn_label_set_text(cmn_label_t *label, const char *text) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_label_destroy(cmn_label_t **label) {
-  cmn_error_e rc;
-  int has_disp = 0;
+  GtkWidget *native_w;
+  const void *self_ptr;
   if (label == NULL || *label == NULL) {
     return CMN_ERR_INVAL;
   }
-  rc = linux_has_display(&has_disp);
-  rc = linux_accum_err(
-      rc, linux_check_map_rc(cmn_handle_map_remove((*label)->label)));
-#ifdef CMN_HAS_GTK3
-  if (has_disp && (*label)->label != NULL &&
-      (*label)->label != (GtkWidget *)(*label)) {
-    gtk_widget_destroy((*label)->label);
-  }
-#endif
-  return linux_accum_err(rc, cmn_free((void **)label));
+  native_w = (*label)->label;
+  self_ptr = *label;
+  return cmn_error_combine(linux_destroy_native_gtk_widget(native_w, self_ptr),
+                           cmn_free((void **)label));
 }
 
 /**
@@ -1047,6 +1154,7 @@ cmn_error_e cmn_textbox_create(cmn_textbox_t **out_textbox) {
   if (out_textbox == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_textbox = NULL;
   rc = cmn_calloc(1, sizeof(cmn_textbox_t), (void **)&tb);
   if (rc != CMN_SUCCESS) {
     return rc;
@@ -1054,8 +1162,12 @@ cmn_error_e cmn_textbox_create(cmn_textbox_t **out_textbox) {
 
   rc = cmn_widget_header_init(&tb->base, CMN_WIDGET_KIND_TEXTBOX,
                               destroy_textbox_adapter);
-  if (rc == CMN_SUCCESS) {
-    rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
+  rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
 #ifdef CMN_HAS_GTK3
   if (has_disp) {
@@ -1066,12 +1178,22 @@ cmn_error_e cmn_textbox_create(cmn_textbox_t **out_textbox) {
 #else
   tb->entry = (GtkWidget *)tb;
 #endif
-  if (rc != CMN_SUCCESS) {
-    return rc;
-  }
   rc = linux_check_map_rc(cmn_handle_map_add(tb->entry, tb));
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
   *out_textbox = tb;
-  return rc;
+  return CMN_SUCCESS;
+
+cleanup: {
+#ifdef CMN_HAS_GTK3
+  if (has_disp && tb->entry != NULL && tb->entry != (GtkWidget *)tb) {
+    gtk_widget_destroy(tb->entry);
+    tb->entry = NULL;
+  }
+#endif
+  return cmn_error_combine(rc, cmn_free((void **)&tb));
+}
 }
 
 /**
@@ -1087,13 +1209,15 @@ cmn_error_e cmn_textbox_set_text(cmn_textbox_t *textbox, const char *text) {
     return CMN_ERR_INVAL;
   }
   rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
 #ifdef CMN_HAS_GTK3
   if (has_disp && textbox->entry != (GtkWidget *)textbox) {
     gtk_entry_set_text(GTK_ENTRY(textbox->entry), text);
   }
 #endif
-  return linux_accum_err(
-      rc, cmn_strcpy_s(textbox->text_cache, sizeof(textbox->text_cache), text));
+  return cmn_strcpy_s(textbox->text_cache, sizeof(textbox->text_cache), text);
 }
 
 /**
@@ -1109,6 +1233,9 @@ cmn_error_e cmn_textbox_set_password(cmn_textbox_t *textbox, int is_password) {
     return CMN_ERR_INVAL;
   }
   rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
 #ifdef CMN_HAS_GTK3
   if (has_disp && textbox->entry != (GtkWidget *)textbox) {
     gtk_entry_set_visibility(GTK_ENTRY(textbox->entry),
@@ -1116,10 +1243,10 @@ cmn_error_e cmn_textbox_set_password(cmn_textbox_t *textbox, int is_password) {
   }
 #else
   if (is_password) {
-    return rc;
+    return CMN_SUCCESS;
   }
 #endif
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -1142,12 +1269,14 @@ cmn_error_e cmn_textbox_get_text(cmn_textbox_t *textbox,
   }
 
   rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
 #ifdef CMN_HAS_GTK3
   if (has_disp && textbox->entry != (GtkWidget *)textbox) {
     const char *val = gtk_entry_get_text(GTK_ENTRY(textbox->entry));
     if (val) {
-      rc = linux_accum_err(rc, cmn_strcpy_s(textbox->text_cache,
-                                            sizeof(textbox->text_cache), val));
+      rc = cmn_strcpy_s(textbox->text_cache, sizeof(textbox->text_cache), val);
       if (rc != CMN_SUCCESS) {
         return rc;
       }
@@ -1158,7 +1287,7 @@ cmn_error_e cmn_textbox_get_text(cmn_textbox_t *textbox,
 #endif
 
   *out_text = textbox->text_cache;
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -1167,21 +1296,15 @@ cmn_error_e cmn_textbox_get_text(cmn_textbox_t *textbox,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_textbox_destroy(cmn_textbox_t **textbox) {
-  cmn_error_e rc;
-  int has_disp = 0;
+  GtkWidget *native_w;
+  const void *self_ptr;
   if (textbox == NULL || *textbox == NULL) {
     return CMN_ERR_INVAL;
   }
-  rc = linux_has_display(&has_disp);
-  rc = linux_accum_err(
-      rc, linux_check_map_rc(cmn_handle_map_remove((*textbox)->entry)));
-#ifdef CMN_HAS_GTK3
-  if (has_disp && (*textbox)->entry != NULL &&
-      (*textbox)->entry != (GtkWidget *)(*textbox)) {
-    gtk_widget_destroy((*textbox)->entry);
-  }
-#endif
-  return linux_accum_err(rc, cmn_free((void **)textbox));
+  native_w = (*textbox)->entry;
+  self_ptr = *textbox;
+  return cmn_error_combine(linux_destroy_native_gtk_widget(native_w, self_ptr),
+                           cmn_free((void **)textbox));
 }
 
 /* --- TextView --- */
@@ -1212,6 +1335,7 @@ cmn_error_e cmn_textview_create(cmn_textview_t **out_textview) {
   if (out_textview == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_textview = NULL;
   rc = cmn_calloc(1, sizeof(cmn_textview_t), (void **)&tv);
   if (rc != CMN_SUCCESS) {
     return rc;
@@ -1219,8 +1343,12 @@ cmn_error_e cmn_textview_create(cmn_textview_t **out_textview) {
 
   rc = cmn_widget_header_init(&tv->base, CMN_WIDGET_KIND_TEXTVIEW,
                               destroy_textview_adapter);
-  if (rc == CMN_SUCCESS) {
-    rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
+  rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
 #ifdef CMN_HAS_GTK3
   if (has_disp) {
@@ -1248,13 +1376,25 @@ cmn_error_e cmn_textview_create(cmn_textview_t **out_textview) {
   tv->scrolled_window = (GtkWidget *)tv;
   tv->textview = (GtkWidget *)tv;
 #endif
-  if (rc != CMN_SUCCESS) {
-    return rc;
-  }
   rc = linux_check_map_rc(cmn_handle_map_add(tv->scrolled_window, tv));
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
 
   *out_textview = tv;
-  return rc;
+  return CMN_SUCCESS;
+
+cleanup: {
+#ifdef CMN_HAS_GTK3
+  if (has_disp && tv->scrolled_window != NULL &&
+      tv->scrolled_window != (GtkWidget *)tv) {
+    gtk_widget_destroy(tv->scrolled_window);
+    tv->scrolled_window = NULL;
+    tv->textview = NULL;
+  }
+#endif
+  return cmn_error_combine(rc, cmn_free((void **)&tv));
+}
 }
 
 /**
@@ -1270,6 +1410,9 @@ cmn_error_e cmn_textview_set_text(cmn_textview_t *textview, const char *text) {
     return CMN_ERR_INVAL;
   }
   rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
 #ifdef CMN_HAS_GTK3
   if (has_disp && textview->textview != (GtkWidget *)textview) {
     GtkTextBuffer *buffer =
@@ -1277,8 +1420,7 @@ cmn_error_e cmn_textview_set_text(cmn_textview_t *textview, const char *text) {
     gtk_text_buffer_set_text(buffer, text, -1);
   }
 #endif
-  return linux_accum_err(rc, cmn_strcpy_s(textview->text_cache,
-                                          sizeof(textview->text_cache), text));
+  return cmn_strcpy_s(textview->text_cache, sizeof(textview->text_cache), text);
 }
 
 /**
@@ -1301,10 +1443,15 @@ cmn_error_e cmn_textview_append_text(cmn_textview_t *textview,
   cur_len = strlen(textview->text_cache);
   add_len = strlen(text);
   rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
   if (cur_len + add_len + 1u < sizeof(textview->text_cache)) {
-    rc = linux_accum_err(
-        rc, cmn_strcpy_s(textview->text_cache + cur_len,
-                         sizeof(textview->text_cache) - cur_len, text));
+    rc = cmn_strcpy_s(textview->text_cache + cur_len,
+                      sizeof(textview->text_cache) - cur_len, text);
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
   }
 
 #ifdef CMN_HAS_GTK3
@@ -1322,7 +1469,7 @@ cmn_error_e cmn_textview_append_text(cmn_textview_t *textview,
   }
 #endif
 
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -1345,6 +1492,9 @@ cmn_error_e cmn_textview_get_text(cmn_textview_t *textview,
   }
 
   rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
 #ifdef CMN_HAS_GTK3
   if (has_disp && textview->textview != (GtkWidget *)textview) {
     GtkTextBuffer *buffer =
@@ -1356,12 +1506,13 @@ cmn_error_e cmn_textview_get_text(cmn_textview_t *textview,
     val = gtk_text_buffer_get_text(buffer, &start, &end, FALSE);
 
     if (val) {
-      rc = linux_accum_err(rc, cmn_strcpy_s(textview->text_cache,
-                                            sizeof(textview->text_cache), val));
-      g_free(val);
+      rc =
+          cmn_strcpy_s(textview->text_cache, sizeof(textview->text_cache), val);
       if (rc != CMN_SUCCESS) {
+        g_free(val);
         return rc;
       }
+      g_free(val);
     } else {
       textview->text_cache[0] = '\0';
     }
@@ -1369,7 +1520,7 @@ cmn_error_e cmn_textview_get_text(cmn_textview_t *textview,
 #endif
 
   *out_text = textview->text_cache;
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -1378,21 +1529,15 @@ cmn_error_e cmn_textview_get_text(cmn_textview_t *textview,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_textview_destroy(cmn_textview_t **textview) {
-  cmn_error_e rc;
-  int has_disp = 0;
+  GtkWidget *native_w;
+  const void *self_ptr;
   if (textview == NULL || *textview == NULL) {
     return CMN_ERR_INVAL;
   }
-  rc = linux_has_display(&has_disp);
-  rc = linux_accum_err(rc, linux_check_map_rc(cmn_handle_map_remove(
-                               (*textview)->scrolled_window)));
-#ifdef CMN_HAS_GTK3
-  if (has_disp && (*textview)->scrolled_window != NULL &&
-      (*textview)->scrolled_window != (GtkWidget *)(*textview)) {
-    gtk_widget_destroy((*textview)->scrolled_window);
-  }
-#endif
-  return linux_accum_err(rc, cmn_free((void **)textview));
+  native_w = (*textview)->scrolled_window;
+  self_ptr = *textview;
+  return cmn_error_combine(linux_destroy_native_gtk_widget(native_w, self_ptr),
+                           cmn_free((void **)textview));
 }
 
 /**
@@ -1408,6 +1553,7 @@ cmn_error_e cmn_vbox_create(cmn_vbox_t **out_vbox) {
   if (out_vbox == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_vbox = NULL;
   rc = cmn_calloc(1, sizeof(cmn_vbox_t), (void **)&vbox);
   if (rc != CMN_SUCCESS) {
     return rc;
@@ -1415,8 +1561,12 @@ cmn_error_e cmn_vbox_create(cmn_vbox_t **out_vbox) {
 
   rc = cmn_widget_header_init(&vbox->base, CMN_WIDGET_KIND_VBOX,
                               destroy_vbox_adapter);
-  if (rc == CMN_SUCCESS) {
-    rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
+  rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
 #ifdef CMN_HAS_GTK3
   if (has_disp) {
@@ -1427,12 +1577,22 @@ cmn_error_e cmn_vbox_create(cmn_vbox_t **out_vbox) {
 #else
   vbox->box = (GtkWidget *)vbox;
 #endif
-  if (rc != CMN_SUCCESS) {
-    return rc;
-  }
   rc = linux_check_map_rc(cmn_handle_map_add(vbox->box, vbox));
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
   *out_vbox = vbox;
-  return rc;
+  return CMN_SUCCESS;
+
+cleanup: {
+#ifdef CMN_HAS_GTK3
+  if (has_disp && vbox->box != NULL && vbox->box != (GtkWidget *)vbox) {
+    gtk_widget_destroy(vbox->box);
+    vbox->box = NULL;
+  }
+#endif
+  return cmn_error_combine(rc, cmn_free((void **)&vbox));
+}
 }
 
 /**
@@ -1441,21 +1601,15 @@ cmn_error_e cmn_vbox_create(cmn_vbox_t **out_vbox) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_vbox_destroy(cmn_vbox_t **vbox) {
-  cmn_error_e rc;
-  int has_disp = 0;
+  GtkWidget *native_w;
+  const void *self_ptr;
   if (vbox == NULL || *vbox == NULL) {
     return CMN_ERR_INVAL;
   }
-  rc = linux_has_display(&has_disp);
-  rc = linux_accum_err(rc,
-                       linux_check_map_rc(cmn_handle_map_remove((*vbox)->box)));
-#ifdef CMN_HAS_GTK3
-  if (has_disp && (*vbox)->box != NULL &&
-      (*vbox)->box != (GtkWidget *)(*vbox)) {
-    gtk_widget_destroy((*vbox)->box);
-  }
-#endif
-  return linux_accum_err(rc, cmn_free((void **)vbox));
+  native_w = (*vbox)->box;
+  self_ptr = *vbox;
+  return cmn_error_combine(linux_destroy_native_gtk_widget(native_w, self_ptr),
+                           cmn_free((void **)vbox));
 }
 
 /**
@@ -1471,6 +1625,7 @@ cmn_error_e cmn_hbox_create(cmn_hbox_t **out_hbox) {
   if (out_hbox == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_hbox = NULL;
   rc = cmn_calloc(1, sizeof(cmn_hbox_t), (void **)&hbox);
   if (rc != CMN_SUCCESS) {
     return rc;
@@ -1478,8 +1633,12 @@ cmn_error_e cmn_hbox_create(cmn_hbox_t **out_hbox) {
 
   rc = cmn_widget_header_init(&hbox->base, CMN_WIDGET_KIND_HBOX,
                               destroy_hbox_adapter);
-  if (rc == CMN_SUCCESS) {
-    rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
+  rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
 #ifdef CMN_HAS_GTK3
   if (has_disp) {
@@ -1490,12 +1649,22 @@ cmn_error_e cmn_hbox_create(cmn_hbox_t **out_hbox) {
 #else
   hbox->box = (GtkWidget *)hbox;
 #endif
-  if (rc != CMN_SUCCESS) {
-    return rc;
-  }
   rc = linux_check_map_rc(cmn_handle_map_add(hbox->box, hbox));
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
   *out_hbox = hbox;
-  return rc;
+  return CMN_SUCCESS;
+
+cleanup: {
+#ifdef CMN_HAS_GTK3
+  if (has_disp && hbox->box != NULL && hbox->box != (GtkWidget *)hbox) {
+    gtk_widget_destroy(hbox->box);
+    hbox->box = NULL;
+  }
+#endif
+  return cmn_error_combine(rc, cmn_free((void **)&hbox));
+}
 }
 
 /**
@@ -1504,21 +1673,15 @@ cmn_error_e cmn_hbox_create(cmn_hbox_t **out_hbox) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_hbox_destroy(cmn_hbox_t **hbox) {
-  cmn_error_e rc;
-  int has_disp = 0;
+  GtkWidget *native_w;
+  const void *self_ptr;
   if (hbox == NULL || *hbox == NULL) {
     return CMN_ERR_INVAL;
   }
-  rc = linux_has_display(&has_disp);
-  rc = linux_accum_err(rc,
-                       linux_check_map_rc(cmn_handle_map_remove((*hbox)->box)));
-#ifdef CMN_HAS_GTK3
-  if (has_disp && (*hbox)->box != NULL &&
-      (*hbox)->box != (GtkWidget *)(*hbox)) {
-    gtk_widget_destroy((*hbox)->box);
-  }
-#endif
-  return linux_accum_err(rc, cmn_free((void **)hbox));
+  native_w = (*hbox)->box;
+  self_ptr = *hbox;
+  return cmn_error_combine(linux_destroy_native_gtk_widget(native_w, self_ptr),
+                           cmn_free((void **)hbox));
 }
 
 /**
@@ -1632,6 +1795,7 @@ cmn_error_e cmn_menu_create(cmn_menu_t **out_menu) {
   if (out_menu == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_menu = NULL;
   rc = cmn_calloc(1, sizeof(cmn_menu_t), (void **)&m);
   if (rc != CMN_SUCCESS) {
     return rc;
@@ -1639,8 +1803,12 @@ cmn_error_e cmn_menu_create(cmn_menu_t **out_menu) {
 
   rc = cmn_widget_header_init(&m->base, CMN_WIDGET_KIND_MENU,
                               destroy_menu_adapter);
-  if (rc == CMN_SUCCESS) {
-    rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
+  rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
 #ifdef CMN_HAS_GTK3
   if (has_disp) {
@@ -1649,7 +1817,9 @@ cmn_error_e cmn_menu_create(cmn_menu_t **out_menu) {
   }
 #endif
   *out_menu = m;
-  return rc;
+  return CMN_SUCCESS;
+
+cleanup: { return cmn_error_combine(rc, cmn_free((void **)&m)); }
 }
 
 /**
@@ -1658,9 +1828,27 @@ cmn_error_e cmn_menu_create(cmn_menu_t **out_menu) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_menu_destroy(cmn_menu_t **menu) {
+  int has_disp = 0;
+  cmn_error_e rc;
   if (menu == NULL || *menu == NULL) {
     return CMN_ERR_INVAL;
   }
+  rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    return cmn_error_combine(rc, cmn_free((void **)menu));
+  }
+#ifdef CMN_HAS_GTK3
+  if (has_disp) {
+    if ((*menu)->gtk_menu != NULL) {
+      gtk_widget_destroy((*menu)->gtk_menu);
+      (*menu)->gtk_menu = NULL;
+    }
+    if ((*menu)->gtk_menu_bar != NULL) {
+      gtk_widget_destroy((*menu)->gtk_menu_bar);
+      (*menu)->gtk_menu_bar = NULL;
+    }
+  }
+#endif
   return cmn_free((void **)menu);
 }
 
@@ -1703,9 +1891,13 @@ cmn_error_e cmn_menu_add_item(cmn_menu_t *menu, const char *title,
     return CMN_ERR_NOMEM;
   }
 
+  rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+
   menu->items[menu->item_count].on_click = on_click;
   menu->items[menu->item_count].userdata = userdata;
-  rc = linux_has_display(&has_disp);
 
 #ifdef CMN_HAS_GTK3
   if (has_disp && menu->gtk_menu != NULL) {
@@ -1719,7 +1911,7 @@ cmn_error_e cmn_menu_add_item(cmn_menu_t *menu, const char *title,
   }
 #endif
   menu->item_count++;
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -1764,15 +1956,21 @@ cmn_error_e cmn_filepicker_create(cmn_filepicker_t **out_filepicker) {
   if (out_filepicker == NULL) {
     return CMN_ERR_INVAL;
   }
+  *out_filepicker = NULL;
   rc = cmn_calloc(1, sizeof(cmn_filepicker_t), (void **)&fp);
   if (rc != CMN_SUCCESS) {
     return rc;
   }
   rc = cmn_widget_header_init(&fp->base, CMN_WIDGET_KIND_FILEPICKER,
                               destroy_filepicker_adapter);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
+  }
   fp->path = NULL;
   *out_filepicker = fp;
-  return rc;
+  return CMN_SUCCESS;
+
+cleanup: { return cmn_error_combine(rc, cmn_free((void **)&fp)); }
 }
 
 /** @brief Mock flag to bypass `cmn_filepicker_show_dialog`. */
@@ -1806,8 +2004,14 @@ cmn_error_e cmn_filepicker_show_dialog(cmn_filepicker_t *filepicker) {
   }
 
   rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
   if (filepicker->path != NULL) {
-    rc = linux_accum_err(rc, cmn_free((void **)&filepicker->path));
+    rc = cmn_free((void **)&filepicker->path);
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
   }
 
 #ifdef CMN_HAS_GTK3
@@ -1821,9 +2025,17 @@ cmn_error_e cmn_filepicker_show_dialog(cmn_filepicker_t *filepicker) {
       char *gpath = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
       if (gpath != NULL) {
         size_t len = strlen(gpath) + 1u;
-        rc = linux_accum_err(rc, cmn_malloc(len, (void **)&filepicker->path));
-        if (filepicker->path != NULL) {
-          rc = linux_accum_err(rc, cmn_strcpy_s(filepicker->path, len, gpath));
+        rc = cmn_malloc(len, (void **)&filepicker->path);
+        if (rc != CMN_SUCCESS) {
+          g_free(gpath);
+          gtk_widget_destroy(dialog);
+          return rc;
+        }
+        rc = cmn_strcpy_s(filepicker->path, len, gpath);
+        if (rc != CMN_SUCCESS) {
+          g_free(gpath);
+          gtk_widget_destroy(dialog);
+          return rc;
         }
         g_free(gpath);
       }
@@ -1835,15 +2047,18 @@ cmn_error_e cmn_filepicker_show_dialog(cmn_filepicker_t *filepicker) {
 
 #ifdef CMN_TESTING
   if (filepicker->path == NULL) {
-    rc = linux_accum_err(rc, cmn_malloc(16u, (void **)&filepicker->path));
-    if (filepicker->path != NULL) {
-      rc =
-          linux_accum_err(rc, cmn_strcpy_s(filepicker->path, 16u, "/tmp/test"));
+    rc = cmn_malloc(16u, (void **)&filepicker->path);
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
+    rc = cmn_strcpy_s(filepicker->path, 16u, "/tmp/test");
+    if (rc != CMN_SUCCESS) {
+      return rc;
     }
   }
 #endif
 
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -1867,14 +2082,15 @@ cmn_error_e cmn_filepicker_get_path(cmn_filepicker_t *filepicker,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_filepicker_destroy(cmn_filepicker_t **filepicker) {
-  cmn_error_e rc = CMN_SUCCESS;
+  void *path_ptr;
   if (filepicker == NULL || *filepicker == NULL) {
     return CMN_ERR_INVAL;
   }
-  if ((*filepicker)->path != NULL) {
-    rc = cmn_free((void **)&(*filepicker)->path);
-  }
-  return linux_accum_err(rc, cmn_free((void **)filepicker));
+  path_ptr = (*filepicker)->path;
+  (*filepicker)->path = NULL;
+  return cmn_error_combine((path_ptr != NULL) ? cmn_free(&path_ptr)
+                                              : CMN_SUCCESS,
+                           cmn_free((void **)filepicker));
 }
 
 /* --- Accessibility (a11y) Overrides --- */
@@ -1893,8 +2109,9 @@ cmn_error_e cmn_a11y_set_label(void *widget, const char *label) {
   if (widget == NULL || label == NULL) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(widget, &kind) != CMN_SUCCESS) {
-    return CMN_ERR_INVAL;
+  rc = cmn_widget_get_kind(widget, &kind);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
 
   switch (kind) {
@@ -1924,6 +2141,9 @@ cmn_error_e cmn_a11y_set_label(void *widget, const char *label) {
   }
 
   rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
 #ifdef CMN_HAS_GTK3
   if (has_disp && gtk_widget != NULL && gtk_widget != (GtkWidget *)widget &&
       GTK_IS_WIDGET(gtk_widget)) {
@@ -1934,7 +2154,7 @@ cmn_error_e cmn_a11y_set_label(void *widget, const char *label) {
     return CMN_ERR_INVAL;
   }
 #endif
-  return rc;
+  return CMN_SUCCESS;
 }
 
 /**
@@ -1945,12 +2165,16 @@ cmn_error_e cmn_a11y_set_label(void *widget, const char *label) {
  */
 cmn_error_e cmn_a11y_set_role(void *widget, cmn_a11y_role_e role) {
   cmn_widget_kind_e kind;
+  cmn_error_e rc;
   if (widget == NULL || role < CMN_A11Y_ROLE_BUTTON ||
       role > CMN_A11Y_ROLE_DIALOG) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(widget, &kind) != CMN_SUCCESS ||
-      kind == CMN_WIDGET_KIND_MENU || kind == CMN_WIDGET_KIND_FILEPICKER) {
+  rc = cmn_widget_get_kind(widget, &kind);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (kind == CMN_WIDGET_KIND_MENU || kind == CMN_WIDGET_KIND_FILEPICKER) {
     return CMN_ERR_INVAL;
   }
   return CMN_SUCCESS;
@@ -1964,11 +2188,15 @@ cmn_error_e cmn_a11y_set_role(void *widget, cmn_a11y_role_e role) {
  */
 cmn_error_e cmn_a11y_set_tabindex(void *widget, int index) {
   cmn_widget_kind_e kind;
+  cmn_error_e rc;
   if (widget == NULL) {
     return CMN_ERR_INVAL;
   }
-  if (cmn_widget_get_kind(widget, &kind) != CMN_SUCCESS ||
-      kind == CMN_WIDGET_KIND_MENU || kind == CMN_WIDGET_KIND_FILEPICKER) {
+  rc = cmn_widget_get_kind(widget, &kind);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (kind == CMN_WIDGET_KIND_MENU || kind == CMN_WIDGET_KIND_FILEPICKER) {
     return CMN_ERR_INVAL;
   }
   ((cmn_widget_header_t *)widget)->a11y_tabindex = index;
@@ -2076,8 +2304,11 @@ cmn_error_e cmn_backend_widget_init(cmn_widget_header_t *hdr) {
     return CMN_ERR_INVAL;
   }
   rc = linux_has_display(&has_disp);
-  if (rc != CMN_SUCCESS || !has_disp) {
+  if (rc != CMN_SUCCESS) {
     return rc;
+  }
+  if (!has_disp) {
+    return CMN_SUCCESS;
   }
 #ifdef CMN_HAS_GTK3
   {
@@ -2164,9 +2395,12 @@ cmn_error_e cmn_backend_widget_sync(cmn_widget_header_t *hdr) {
     return CMN_ERR_INVAL;
   }
   rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
   w = (GtkWidget *)hdr->native_handle;
   if (!has_disp || w == NULL) {
-    return rc;
+    return CMN_SUCCESS;
   }
 #ifdef CMN_HAS_GTK3
   switch (hdr->kind) {
@@ -2248,15 +2482,16 @@ cmn_error_e cmn_backend_widget_sync(cmn_widget_header_t *hdr) {
       text_buf[0] = '\0';
       for (i = 0; i < lb->count; ++i) {
         const char *pfx = "  ";
-        cmn_error_e fmt_rc;
         if (lb->checkable) {
           pfx = lb->checked[i] ? "[x] " : "[ ] ";
         } else if (i == lb->selected) {
           pfx = "> ";
         }
-        fmt_rc = cmn_sprintf_s(text_buf + pos, sizeof(text_buf) - pos, "%s%s\n",
-                               pfx, lb->items[i]);
-        rc = linux_accum_err(rc, fmt_rc);
+        rc = cmn_sprintf_s(text_buf + pos, sizeof(text_buf) - pos, "%s%s\n",
+                           pfx, lb->items[i]);
+        if (rc != CMN_SUCCESS) {
+          return rc;
+        }
         pos = strlen(text_buf);
       }
       gtk_text_buffer_set_text(buf, text_buf, -1);
@@ -2271,32 +2506,41 @@ cmn_error_e cmn_backend_widget_sync(cmn_widget_header_t *hdr) {
       char text_buf[4096];
       size_t pos = 0;
       uint32_t r, c;
-      cmn_error_e fmt_rc;
       text_buf[0] = '\0';
       for (c = 0; c < tbl->col_count; ++c) {
-        fmt_rc = cmn_sprintf_s(text_buf + pos, sizeof(text_buf) - pos, "%-16s",
-                               tbl->col_titles[c]);
-        rc = linux_accum_err(rc, fmt_rc);
+        rc = cmn_sprintf_s(text_buf + pos, sizeof(text_buf) - pos, "%-16s",
+                           tbl->col_titles[c]);
+        if (rc != CMN_SUCCESS) {
+          return rc;
+        }
         pos = strlen(text_buf);
       }
-      fmt_rc =
+      rc =
           cmn_sprintf_s(text_buf + pos, sizeof(text_buf) - pos,
                         "\n------------------------------------------------\n");
-      rc = linux_accum_err(rc, fmt_rc);
+      if (rc != CMN_SUCCESS) {
+        return rc;
+      }
       pos = strlen(text_buf);
       for (r = 0; r < tbl->row_count; ++r) {
-        fmt_rc = cmn_sprintf_s(text_buf + pos, sizeof(text_buf) - pos, "%s",
-                               (r == tbl->selected_row) ? "> " : "  ");
-        rc = linux_accum_err(rc, fmt_rc);
+        rc = cmn_sprintf_s(text_buf + pos, sizeof(text_buf) - pos, "%s",
+                           (r == tbl->selected_row) ? "> " : "  ");
+        if (rc != CMN_SUCCESS) {
+          return rc;
+        }
         pos = strlen(text_buf);
         for (c = 0; c < tbl->col_count; ++c) {
-          fmt_rc = cmn_sprintf_s(text_buf + pos, sizeof(text_buf) - pos,
-                                 "%-16s", tbl->cells[r][c]);
-          rc = linux_accum_err(rc, fmt_rc);
+          rc = cmn_sprintf_s(text_buf + pos, sizeof(text_buf) - pos, "%-16s",
+                             tbl->cells[r][c]);
+          if (rc != CMN_SUCCESS) {
+            return rc;
+          }
           pos = strlen(text_buf);
         }
-        fmt_rc = cmn_sprintf_s(text_buf + pos, sizeof(text_buf) - pos, "\n");
-        rc = linux_accum_err(rc, fmt_rc);
+        rc = cmn_sprintf_s(text_buf + pos, sizeof(text_buf) - pos, "\n");
+        if (rc != CMN_SUCCESS) {
+          return rc;
+        }
         pos = strlen(text_buf);
       }
       gtk_text_buffer_set_text(buf, text_buf, -1);
@@ -2392,8 +2636,12 @@ cmn_error_e cmn_backend_widget_cleanup(cmn_widget_header_t *hdr) {
   if (hdr == NULL) {
     return CMN_ERR_INVAL;
   }
-  rc = linux_has_display(&has_disp);
   w = (GtkWidget *)hdr->native_handle;
+  hdr->native_handle = NULL;
+  rc = linux_has_display(&has_disp);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
   if (w != NULL) {
 #ifdef CMN_HAS_GTK3
     if (has_disp) {
@@ -2401,7 +2649,6 @@ cmn_error_e cmn_backend_widget_cleanup(cmn_widget_header_t *hdr) {
       g_object_unref(w);
     }
 #endif
-    hdr->native_handle = NULL;
   }
-  return rc;
+  return CMN_SUCCESS;
 }

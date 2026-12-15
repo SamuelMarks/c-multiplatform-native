@@ -837,6 +837,53 @@ TEST test_form_nulls(void) {
 }
 
 /**
+ * @brief Verifies `cleanup:` rollback on duplicate field names across
+ * `cmn_form_add_named_input`, `cmn_form_add_checkbox`, and
+ * `cmn_form_add_slider`.
+ * @return Greatest test result code.
+ */
+TEST test_form_duplicate_field_rollback(void) {
+  cmn_form_t *form = NULL;
+  cmn_textbox_t *tb1 = NULL;
+  cmn_textbox_t *tb2 = NULL;
+  cmn_checkbox_t *cb = NULL;
+  cmn_slider_t *sl = NULL;
+  int is_valid = 0;
+
+  ASSERT_EQ(CMN_SUCCESS, cmn_form_create(&form));
+  ASSERT_EQ(CMN_SUCCESS, cmn_textbox_create(&tb1));
+  ASSERT_EQ(CMN_SUCCESS, cmn_textbox_create(&tb2));
+  ASSERT_EQ(CMN_SUCCESS, cmn_checkbox_create(&cb));
+  ASSERT_EQ(CMN_SUCCESS, cmn_slider_create(&sl));
+
+  ASSERT_EQ(CMN_SUCCESS,
+            cmn_form_add_named_input(form, "dup_key", tb1, NULL, NULL, NULL));
+  ASSERT_EQ(CMN_ERR_CONFLICT,
+            cmn_form_add_named_input(form, "dup_key", tb2, NULL, NULL, NULL));
+  ASSERT_EQ(CMN_ERR_CONFLICT,
+            cmn_form_add_checkbox(form, "dup_key", cb, CMN_TRUE, NULL));
+  ASSERT_EQ(CMN_ERR_CONFLICT,
+            cmn_form_add_slider(form, "dup_key", sl, 0.0, 1.0, NULL));
+
+  /* Subsequent distinct field names still bind cleanly to the scrubbed slot */
+  ASSERT_EQ(CMN_SUCCESS,
+            cmn_form_add_named_input(form, "ok_tb", tb2, NULL, NULL, NULL));
+  ASSERT_EQ(CMN_SUCCESS,
+            cmn_form_add_checkbox(form, "ok_cb", cb, CMN_FALSE, NULL));
+  ASSERT_EQ(CMN_SUCCESS,
+            cmn_form_add_slider(form, "ok_sl", sl, 0.0, 1.0, NULL));
+  ASSERT_EQ(CMN_SUCCESS, cmn_form_validate(form, &is_valid));
+  ASSERT_EQ(1, is_valid);
+
+  ASSERT_EQ(CMN_SUCCESS, cmn_form_destroy(&form));
+  ASSERT_EQ(CMN_SUCCESS, cmn_slider_destroy(&sl));
+  ASSERT_EQ(CMN_SUCCESS, cmn_checkbox_destroy(&cb));
+  ASSERT_EQ(CMN_SUCCESS, cmn_textbox_destroy(&tb2));
+  ASSERT_EQ(CMN_SUCCESS, cmn_textbox_destroy(&tb1));
+  PASS();
+}
+
+/**
  * @brief Test suite for form, CVA, and wizard validation.
  */
 SUITE(form_suite) {
@@ -848,4 +895,5 @@ SUITE(form_suite) {
   RUN_TEST(test_form_validate_errors);
   RUN_TEST(test_form_validate_get_text_error);
   RUN_TEST(test_form_wizard_navigation);
+  RUN_TEST(test_form_duplicate_field_rollback);
 }

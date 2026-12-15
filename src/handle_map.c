@@ -95,29 +95,49 @@ cmn_error_e cmn_handle_map_mock_mutex_free_set(int fail) {
 }
 /** @brief Test macro wrapping `abstract_http_mutex_init`. */
 #define abstract_http_mutex_init(x)                                            \
-  (g_cmn_mock_mutex_init_fail ? -1 : abstract_http_mutex_init(x))
+  (g_cmn_mock_mutex_init_fail ? C_ABSTRACT_HTTP_ERR_NOMEM                      \
+                              : abstract_http_mutex_init(x))
 /** @brief Test macro wrapping `abstract_http_mutex_lock`. */
 #define abstract_http_mutex_lock(x)                                            \
-  (g_cmn_mock_mutex_lock_fail ? -1 : abstract_http_mutex_lock(x))
+  (g_cmn_mock_mutex_lock_fail ? C_ABSTRACT_HTTP_ERR_NOMEM                      \
+                              : abstract_http_mutex_lock(x))
 /** @brief Test macro wrapping `abstract_http_mutex_unlock`. */
 #define abstract_http_mutex_unlock(x)                                          \
-  ((abstract_http_mutex_unlock(x)) | (g_cmn_mock_mutex_unlock_fail ? -1 : 0))
+  ((c_abstract_http_error_t)((int)abstract_http_mutex_unlock(x) |              \
+                             (g_cmn_mock_mutex_unlock_fail                     \
+                                  ? (int)C_ABSTRACT_HTTP_ERR_NOMEM             \
+                                  : 0)))
 /** @brief Test macro wrapping `abstract_http_mutex_free`. */
 #define abstract_http_mutex_free(x)                                            \
-  (g_cmn_mock_mutex_free_fail ? -1 : abstract_http_mutex_free(x))
+  (g_cmn_mock_mutex_free_fail ? C_ABSTRACT_HTTP_ERR_NOMEM                      \
+                              : abstract_http_mutex_free(x))
 #endif
+
+/**
+ * @brief Translates a `c_abstract_http_error_t` mutex status to `cmn_error_e`.
+ * @param mrc Mutex operation status code.
+ * @param fail_rc Error code returned when `mrc` is non-success.
+ * @return `CMN_SUCCESS` on success, `fail_rc` otherwise.
+ */
+static cmn_error_e handle_map_mutex_rc(c_abstract_http_error_t mrc,
+                                       cmn_error_e fail_rc) {
+  return (mrc == C_ABSTRACT_HTTP_SUCCESS) ? CMN_SUCCESS : fail_rc;
+}
 
 /**
  * @brief Initializes the handle map.
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_handle_map_init(void) {
+  cmn_error_e rc;
   if (g_handle_map_initialized) {
     return CMN_SUCCESS;
   }
 
-  if (abstract_http_mutex_init(&g_handle_map_mutex) != 0) {
-    return CMN_ERR_NOMEM;
+  rc = handle_map_mutex_rc(abstract_http_mutex_init(&g_handle_map_mutex),
+                           CMN_ERR_NOMEM);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
 
   g_handle_map_initialized = 1;
@@ -132,6 +152,7 @@ cmn_error_e cmn_handle_map_init(void) {
  */
 cmn_error_e cmn_handle_map_add(void *native_handle, void *cmn_widget) {
   int i;
+  cmn_error_e rc;
 
   if (!g_handle_map_initialized) {
     return CMN_ERR_INVAL;
@@ -143,21 +164,27 @@ cmn_error_e cmn_handle_map_add(void *native_handle, void *cmn_widget) {
     return CMN_ERR_INVAL;
   }
 
-  if (abstract_http_mutex_lock(g_handle_map_mutex) != 0) {
-    return CMN_ERR_IO;
+  rc = handle_map_mutex_rc(abstract_http_mutex_lock(g_handle_map_mutex),
+                           CMN_ERR_IO);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   for (i = 0; i < CMN_HANDLE_MAP_CAPACITY; ++i) {
     if (g_handle_map[i].native_handle == NULL) {
       g_handle_map[i].native_handle = native_handle;
       g_handle_map[i].cmn_widget = cmn_widget;
-      if (abstract_http_mutex_unlock(g_handle_map_mutex) != 0) {
-        return CMN_ERR_IO;
+      rc = handle_map_mutex_rc(abstract_http_mutex_unlock(g_handle_map_mutex),
+                               CMN_ERR_IO);
+      if (rc != CMN_SUCCESS) {
+        return rc;
       }
       return CMN_SUCCESS;
     }
   }
-  if (abstract_http_mutex_unlock(g_handle_map_mutex) != 0) {
-    return CMN_ERR_IO;
+  rc = handle_map_mutex_rc(abstract_http_mutex_unlock(g_handle_map_mutex),
+                           CMN_ERR_IO);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   return CMN_ERR_NOMEM;
 }
@@ -170,6 +197,7 @@ cmn_error_e cmn_handle_map_add(void *native_handle, void *cmn_widget) {
  */
 cmn_error_e cmn_handle_map_get(void *native_handle, void **out_cmn_widget) {
   int i;
+  cmn_error_e rc;
 
   if (!g_handle_map_initialized) {
     return CMN_ERR_INVAL;
@@ -181,20 +209,26 @@ cmn_error_e cmn_handle_map_get(void *native_handle, void **out_cmn_widget) {
     return CMN_ERR_INVAL;
   }
 
-  if (abstract_http_mutex_lock(g_handle_map_mutex) != 0) {
-    return CMN_ERR_IO;
+  rc = handle_map_mutex_rc(abstract_http_mutex_lock(g_handle_map_mutex),
+                           CMN_ERR_IO);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   for (i = 0; i < CMN_HANDLE_MAP_CAPACITY; ++i) {
     if (g_handle_map[i].native_handle == native_handle) {
       *out_cmn_widget = g_handle_map[i].cmn_widget;
-      if (abstract_http_mutex_unlock(g_handle_map_mutex) != 0) {
-        return CMN_ERR_IO;
+      rc = handle_map_mutex_rc(abstract_http_mutex_unlock(g_handle_map_mutex),
+                               CMN_ERR_IO);
+      if (rc != CMN_SUCCESS) {
+        return rc;
       }
       return CMN_SUCCESS;
     }
   }
-  if (abstract_http_mutex_unlock(g_handle_map_mutex) != 0) {
-    return CMN_ERR_IO;
+  rc = handle_map_mutex_rc(abstract_http_mutex_unlock(g_handle_map_mutex),
+                           CMN_ERR_IO);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   return CMN_ERR_NOT_FOUND;
 }
@@ -206,6 +240,7 @@ cmn_error_e cmn_handle_map_get(void *native_handle, void **out_cmn_widget) {
  */
 cmn_error_e cmn_handle_map_remove(void *native_handle) {
   int i;
+  cmn_error_e rc;
 
   if (!g_handle_map_initialized) {
     return CMN_ERR_INVAL;
@@ -214,21 +249,27 @@ cmn_error_e cmn_handle_map_remove(void *native_handle) {
     return CMN_ERR_INVAL;
   }
 
-  if (abstract_http_mutex_lock(g_handle_map_mutex) != 0) {
-    return CMN_ERR_IO;
+  rc = handle_map_mutex_rc(abstract_http_mutex_lock(g_handle_map_mutex),
+                           CMN_ERR_IO);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   for (i = 0; i < CMN_HANDLE_MAP_CAPACITY; ++i) {
     if (g_handle_map[i].native_handle == native_handle) {
       g_handle_map[i].native_handle = NULL;
       g_handle_map[i].cmn_widget = NULL;
-      if (abstract_http_mutex_unlock(g_handle_map_mutex) != 0) {
-        return CMN_ERR_IO;
+      rc = handle_map_mutex_rc(abstract_http_mutex_unlock(g_handle_map_mutex),
+                               CMN_ERR_IO);
+      if (rc != CMN_SUCCESS) {
+        return rc;
       }
       return CMN_SUCCESS;
     }
   }
-  if (abstract_http_mutex_unlock(g_handle_map_mutex) != 0) {
-    return CMN_ERR_IO;
+  rc = handle_map_mutex_rc(abstract_http_mutex_unlock(g_handle_map_mutex),
+                           CMN_ERR_IO);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   return CMN_ERR_NOT_FOUND;
 }
@@ -239,13 +280,16 @@ cmn_error_e cmn_handle_map_remove(void *native_handle) {
  */
 cmn_error_e cmn_handle_map_cleanup(void) {
   int i;
+  cmn_error_e rc;
 
   if (!g_handle_map_initialized) {
     return CMN_SUCCESS;
   }
 
-  if (abstract_http_mutex_free(g_handle_map_mutex) != 0) {
-    return CMN_ERR_IO;
+  rc = handle_map_mutex_rc(abstract_http_mutex_free(g_handle_map_mutex),
+                           CMN_ERR_IO);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   g_handle_map_mutex = NULL;
   g_handle_map_initialized = 0;

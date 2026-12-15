@@ -154,7 +154,7 @@ repos:
     pass_filenames: false
   - id: wasm-layout-assertions
     name: Wasm Layout Assertions
-    entry: python -c "import os, subprocess; [os.environ.pop(k, None) for k in ('GIT_INDEX_FILE', 'GIT_DIR', 'GIT_WORK_TREE')]; os.makedirs('build_wasm', exist_ok=True); subprocess.run(['cmake', '..'], cwd='build_wasm', check=True); subprocess.run(['cmake', '--build', '.', '--target', 'cmn_tests'], cwd='build_wasm', check=True); subprocess.run(['ctest', '-C', 'Debug', '--output-on-failure', '-R', '^cmn_tests$'], cwd='build_wasm', check=True)"
+    entry: python -c "import os, subprocess; [os.environ.pop(k, None) for k in ('GIT_INDEX_FILE', 'GIT_DIR', 'GIT_WORK_TREE')]; os.makedirs(os.path.realpath('build_wasm') if os.path.islink('build_wasm') else 'build_wasm', exist_ok=True); subprocess.run(['cmake', '-S', '.', '-B', 'build_wasm'], check=True); subprocess.run(['cmake', '--build', 'build_wasm', '--target', 'cmn_tests'], check=True); subprocess.run(['ctest', '--test-dir', 'build_wasm', '-C', 'Debug', '--output-on-failure', '-R', '^cmn_tests$'], check=True)"
     language: python
     pass_filenames: false
   - id: valgrind

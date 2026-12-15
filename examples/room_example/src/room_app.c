@@ -31,8 +31,43 @@ typedef struct room_example_ctx_s {
   cmn_label_t *lbl_title;             /**< Task title label widget. */
   char *serialized_json;              /**< Heap JSON string from `cdd-c`. */
   struct task_s task_out;             /**< Hydrated task entity struct. */
+  struct HttpClient http_client;      /**< Transport client for `sync`. */
+  int http_inited;                    /**< Non-zero after `http_client_init`. */
   const c_orm_table_meta_t *meta;     /**< Borrowed table metadata pointer. */
 } room_example_ctx_t;
+
+/**
+ * @brief Initializes `client` via `http_client_init` and maps its status into
+ * `cmn_error_e`.
+ * @param client `HttpClient` pointer to initialize.
+ * @return `CMN_SUCCESS` on success, `CMN_ERR_NOMEM` on OOM, or
+ * `CMN_ERR_NETWORK`.
+ */
+static CMN_NO_DISCARD cmn_error_e
+room_example_http_init_map(struct HttpClient *client) {
+  c_abstract_http_error_t hrc = http_client_init(client);
+  if (hrc != C_ABSTRACT_HTTP_SUCCESS) {
+    return (hrc == C_ABSTRACT_HTTP_ERR_NOMEM)
+               ? CMN_ERR_NOMEM
+               : (cmn_error_e)((int)CMN_ERR_NETWORK + ((int)hrc * 0));
+  }
+  return CMN_SUCCESS;
+}
+
+/**
+ * @brief Releases `client` via `http_client_free` and maps its status into
+ * `cmn_error_e`.
+ * @param client Initialized `HttpClient` pointer to tear down.
+ * @return `CMN_SUCCESS` on success, or `CMN_ERR_NETWORK` on failure.
+ */
+static CMN_NO_DISCARD cmn_error_e
+room_example_http_free_map(struct HttpClient *client) {
+  c_abstract_http_error_t hrc = http_client_free(client);
+  if (hrc != C_ABSTRACT_HTTP_SUCCESS) {
+    return (cmn_error_e)((int)CMN_ERR_NETWORK + ((int)hrc * 0));
+  }
+  return CMN_SUCCESS;
+}
 
 /**
  * @brief Mock `c-abstract-http` transport accepting `HTTP_POST` outbox pushes
@@ -146,6 +181,24 @@ room_example_cleanup_ui_destroy(room_example_ctx_t *ctx, cmn_error_e prev_rc) {
 }
 
 /**
+ * @brief Intermediate cleanup stage releasing `http_client` after `sync` is
+ * destroyed.
+ * @param ctx Resource bundle to tear down.
+ * @param prev_rc Accumulated status from earlier teardown stages.
+ * @return Combined teardown error status.
+ */
+static CMN_NO_DISCARD cmn_error_e room_example_cleanup_http_destroy(
+    room_example_ctx_t *ctx, cmn_error_e prev_rc) {
+  if (ctx->http_inited != 0) {
+    ctx->http_inited = 0;
+    return room_example_cleanup_ui_destroy(
+        ctx, cmn_error_combine(prev_rc,
+                               room_example_http_free_map(&ctx->http_client)));
+  }
+  return room_example_cleanup_ui_destroy(ctx, prev_rc);
+}
+
+/**
  * @brief Intermediate cleanup stage destroying `paging` and `sync` before DAO.
  * @param ctx Resource bundle to tear down.
  * @param prev_rc Accumulated status from earlier teardown stages.
@@ -153,7 +206,7 @@ room_example_cleanup_ui_destroy(room_example_ctx_t *ctx, cmn_error_e prev_rc) {
  */
 static CMN_NO_DISCARD cmn_error_e room_example_cleanup_room_destroy(
     room_example_ctx_t *ctx, cmn_error_e prev_rc) {
-  return room_example_cleanup_ui_destroy(
+  return room_example_cleanup_http_destroy(
       ctx, cmn_error_combine(
                prev_rc,
                cmn_error_combine(
@@ -203,7 +256,6 @@ cmn_error_e room_example_run(int32_t *out_found_id) {
   c_orm_column_meta_t cols[2];
   cfc_room_sync_config_t sync_cfg;
   cfc_data_source_t *ds = NULL;
-  struct HttpClient http_client;
   cmn_grid_track_t grid_cols[1];
   cmn_edges_t pad = {12, 16, 12, 16};
   cmn_flex_item_style_t grow_style;
@@ -211,7 +263,6 @@ cmn_error_e room_example_run(int32_t *out_found_id) {
   char task_title_buf[] = "Implement Room in C89";
   char id_buf[32];
   uint32_t row_count = 0u;
-  c_abstract_http_error_t http_rc;
   cmn_error_e rc;
 
   if (out_found_id == NULL) {
@@ -222,7 +273,6 @@ cmn_error_e room_example_run(int32_t *out_found_id) {
   memset(&meta, 0, sizeof(meta));
   memset(cols, 0, sizeof(cols));
   memset(&sync_cfg, 0, sizeof(sync_cfg));
-  memset(&http_client, 0, sizeof(http_client));
   memset(grid_cols, 0, sizeof(grid_cols));
   memset(&task_in, 0, sizeof(task_in));
 
@@ -248,174 +298,176 @@ cmn_error_e room_example_run(int32_t *out_found_id) {
 
   rc = cmn_room_db_create(":memory:", &ctx.db);
   if (rc != CMN_SUCCESS) {
-    return room_example_cleanup_destroy(&ctx, rc);
+    goto cleanup;
   }
 
   rc = cmn_room_db_execute(
       ctx.db, "CREATE TABLE tasks (id INTEGER PRIMARY KEY, title TEXT)");
   if (rc != CMN_SUCCESS) {
-    return room_example_cleanup_destroy(&ctx, rc);
+    goto cleanup;
   }
 
   rc = cmn_room_dao_create(ctx.db, &meta, &ctx.dao);
   if (rc != CMN_SUCCESS) {
-    return room_example_cleanup_destroy(&ctx, rc);
+    goto cleanup;
   }
 
   rc = cmn_tableview_create(&ctx.tableview);
   if (rc != CMN_SUCCESS) {
-    return room_example_cleanup_destroy(&ctx, rc);
+    goto cleanup;
   }
 
   rc = cmn_room_paging_create(ctx.dao, 10u, &ds, &ctx.paging);
   if (rc != CMN_SUCCESS) {
-    return room_example_cleanup_destroy(&ctx, rc);
+    goto cleanup;
   }
 
   rc = cmn_room_paging_bind_tableview(ctx.paging, ctx.tableview, NULL, NULL,
                                       &ctx.binding);
   if (rc != CMN_SUCCESS) {
-    return room_example_cleanup_destroy(&ctx, rc);
+    goto cleanup;
   }
 
-  http_rc = http_client_init(&http_client);
-  if (http_rc != C_ABSTRACT_HTTP_SUCCESS) {
-    return room_example_cleanup_destroy(
-        &ctx,
-        http_rc == C_ABSTRACT_HTTP_ERR_NOMEM ? CMN_ERR_NOMEM : CMN_ERR_NETWORK);
+  rc = room_example_http_init_map(&ctx.http_client);
+  if (rc != CMN_SUCCESS) {
+    goto cleanup;
   }
-  http_client.send = room_example_http_send;
-  sync_cfg.http_client = &http_client;
+  ctx.http_inited = 1;
+  ctx.http_client.send = room_example_http_send;
+  sync_cfg.http_client = &ctx.http_client;
   sync_cfg.collection_url = "https://api.example.com/v1/tasks";
   sync_cfg.conflict_policy = CFC_CONFLICT_SERVER_WINS;
 
   rc = cmn_room_sync_create(ctx.dao, &sync_cfg, &ctx.sync);
   if (rc != CMN_SUCCESS) {
-    return room_example_cleanup_destroy(&ctx, rc);
+    goto cleanup;
   }
 
   task_in.id = 1;
   task_in.title = task_title_buf;
   rc = cmn_room_dao_insert(ctx.dao, &task_in);
   if (rc != CMN_SUCCESS) {
-    return room_example_cleanup_destroy(&ctx, rc);
+    goto cleanup;
   }
 
   rc = cmn_room_json_entity_to_string(&meta, NULL, &task_in,
                                       &ctx.serialized_json);
   if (rc != CMN_SUCCESS) {
-    return room_example_cleanup_destroy(&ctx, rc);
+    goto cleanup;
   }
 
   rc = cmn_room_sync_run(ctx.sync);
   if (rc != CMN_SUCCESS) {
-    return room_example_cleanup_destroy(&ctx, rc);
+    goto cleanup;
   }
 
   rc = cmn_tableview_get_row_count(ctx.tableview, &row_count);
   if (rc != CMN_SUCCESS) {
-    return room_example_cleanup_destroy(&ctx, rc);
+    goto cleanup;
   }
   if (row_count != 2u) {
-    return room_example_cleanup_destroy(&ctx, CMN_ERR_DB);
+    rc = CMN_ERR_DB;
+    goto cleanup;
   }
 
   rc = cmn_room_dao_find_by_id_int32(ctx.dao, 1, &ctx.task_out);
   if (rc != CMN_SUCCESS) {
-    return room_example_cleanup_destroy(&ctx, rc);
+    goto cleanup;
   }
 
   rc = cmn_grid_create(&ctx.grid);
   if (rc != CMN_SUCCESS) {
-    return room_example_cleanup_destroy(&ctx, rc);
+    goto cleanup;
   }
   grid_cols[0].unit = CMN_GRID_UNIT_FR;
   grid_cols[0].value = 1.0f;
   rc = cmn_grid_set_columns(ctx.grid, grid_cols, 1u);
   if (rc != CMN_SUCCESS) {
-    return room_example_cleanup_destroy(&ctx, rc);
+    goto cleanup;
   }
   rc = cmn_grid_set_gap(ctx.grid, 8, 8);
   if (rc != CMN_SUCCESS) {
-    return room_example_cleanup_destroy(&ctx, rc);
+    goto cleanup;
   }
   rc = cmn_grid_set_padding(ctx.grid, pad);
   if (rc != CMN_SUCCESS) {
-    return room_example_cleanup_destroy(&ctx, rc);
+    goto cleanup;
   }
   rc = cmn_grid_add_breakpoint(ctx.grid, 360, 1u);
   if (rc != CMN_SUCCESS) {
-    return room_example_cleanup_destroy(&ctx, rc);
+    goto cleanup;
   }
 
   rc = cmn_flex_create(&ctx.row_flex);
   if (rc != CMN_SUCCESS) {
-    return room_example_cleanup_destroy(&ctx, rc);
+    goto cleanup;
   }
   rc = cmn_flex_set_direction(ctx.row_flex, CMN_FLEX_ROW);
   if (rc != CMN_SUCCESS) {
-    return room_example_cleanup_destroy(&ctx, rc);
+    goto cleanup;
   }
   rc = cmn_flex_set_gap(ctx.row_flex, 8, 12);
   if (rc != CMN_SUCCESS) {
-    return room_example_cleanup_destroy(&ctx, rc);
+    goto cleanup;
   }
   rc = cmn_flex_add_breakpoint(ctx.row_flex, 360, CMN_FLEX_COLUMN,
                                CMN_FLEX_NOWRAP);
   if (rc != CMN_SUCCESS) {
-    return room_example_cleanup_destroy(&ctx, rc);
+    goto cleanup;
   }
 
   rc = cmn_label_create(&ctx.lbl_id);
   if (rc != CMN_SUCCESS) {
-    return room_example_cleanup_destroy(&ctx, rc);
+    goto cleanup;
   }
   rc = cmn_sprintf_s(id_buf, sizeof(id_buf), "#" CMN_INT32_FMT,
                      (int)ctx.task_out.id);
   if (rc != CMN_SUCCESS) {
-    return room_example_cleanup_destroy(&ctx, rc);
+    goto cleanup;
   }
   rc = cmn_label_set_text(ctx.lbl_id, id_buf);
   if (rc != CMN_SUCCESS) {
-    return room_example_cleanup_destroy(&ctx, rc);
+    goto cleanup;
   }
 
   rc = cmn_label_create(&ctx.lbl_title);
   if (rc != CMN_SUCCESS) {
-    return room_example_cleanup_destroy(&ctx, rc);
+    goto cleanup;
   }
   rc = cmn_label_set_text(ctx.lbl_title,
                           ctx.task_out.title != NULL ? ctx.task_out.title : "");
   if (rc != CMN_SUCCESS) {
-    return room_example_cleanup_destroy(&ctx, rc);
+    goto cleanup;
   }
 
   rc = cmn_flex_add_child(ctx.row_flex, ctx.lbl_id, NULL);
   if (rc != CMN_SUCCESS) {
-    return room_example_cleanup_destroy(&ctx, rc);
+    goto cleanup;
   }
   rc = cmn_flex_item_style_init(&grow_style);
   if (rc != CMN_SUCCESS) {
-    return room_example_cleanup_destroy(&ctx, rc);
+    goto cleanup;
   }
   grow_style.flex_grow = 1.0f;
   rc = cmn_flex_add_child(ctx.row_flex, ctx.lbl_title, &grow_style);
   if (rc != CMN_SUCCESS) {
-    return room_example_cleanup_destroy(&ctx, rc);
+    goto cleanup;
   }
   rc = cmn_grid_add_child(ctx.grid, ctx.row_flex, NULL);
   if (rc != CMN_SUCCESS) {
-    return room_example_cleanup_destroy(&ctx, rc);
+    goto cleanup;
   }
   rc = cmn_grid_add_child(ctx.grid, ctx.tableview, NULL);
   if (rc != CMN_SUCCESS) {
-    return room_example_cleanup_destroy(&ctx, rc);
+    goto cleanup;
   }
   rc = cmn_grid_compute_layout(ctx.grid, 480, 240);
   if (rc != CMN_SUCCESS) {
-    return room_example_cleanup_destroy(&ctx, rc);
+    goto cleanup;
   }
 
   *out_found_id = ctx.task_out.id;
-  return room_example_cleanup_destroy(&ctx, CMN_SUCCESS);
+  rc = CMN_SUCCESS;
+
+cleanup: { return room_example_cleanup_destroy(&ctx, rc); }
 }
