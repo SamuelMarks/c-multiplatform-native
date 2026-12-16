@@ -2211,8 +2211,8 @@ cmn_error_e cmn_a11y_set_tabindex(void *widget, int index) {
  * @param data Pointer to the `cmn_widget_header_t`.
  * @return FALSE to allow further event propagation.
  */
-static gboolean linux_custom_view_draw(GtkWidget *widget, cairo_t *cr,
-                                       gpointer data) {
+static gboolean emit_linux_custom_view_draw(GtkWidget *widget, cairo_t *cr,
+                                            gpointer data) {
   cmn_widget_header_t *hdr = (cmn_widget_header_t *)data;
   int w = gtk_widget_get_allocated_width(widget);
   int h = gtk_widget_get_allocated_height(widget);
@@ -2359,7 +2359,7 @@ cmn_error_e cmn_backend_widget_init(cmn_widget_header_t *hdr) {
     case CMN_WIDGET_KIND_VIEW:
     case CMN_WIDGET_KIND_WEBVIEW:
       w = gtk_drawing_area_new();
-      g_signal_connect(w, "draw", G_CALLBACK(linux_custom_view_draw), hdr);
+      g_signal_connect(w, "draw", G_CALLBACK(emit_linux_custom_view_draw), hdr);
       break;
     case CMN_WIDGET_KIND_PANEL:
       w = gtk_frame_new("Panel Container (cmn_panel_t)");

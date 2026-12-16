@@ -17,28 +17,6 @@
 /* ========================================================================== */
 
 /**
- * @brief Checks if an ASCII locale tag has primary language `"ar"`.
- * @param locale Non-NULL locale identifier.
- * @return 1 if primary language subtag is `"ar"` (case-insensitive), 0
- * otherwise.
- */
-static int is_arabic_primary_locale(const char *locale) {
-  char c0 = locale[0];
-  char c1 = locale[1];
-
-  if (c0 >= 'A' && c0 <= 'Z') {
-    c0 = (char)(c0 + ('a' - 'A'));
-  }
-  if (c1 >= 'A' && c1 <= 'Z') {
-    c1 = (char)(c1 + ('a' - 'A'));
-  }
-  return (c0 == 'a' && c1 == 'r' &&
-          (locale[2] == '\0' || locale[2] == '-' || locale[2] == '_'))
-             ? 1
-             : 0;
-}
-
-/**
  * @brief Retrieves the process-wide default `cfc_i18n_t` engine backing
  * `cmn_i18n_*`, lazily creating it on first access.
  * @param out_i18n Non-NULL output pointer receiving the borrowed `cfc_i18n_t
@@ -75,6 +53,8 @@ cmn_error_e cmn_i18n_init(const char *locale, const char *catalog_path) {
   cfc_i18n_t *i18n = NULL;
   const char *default_greeting;
   const char *p;
+  char c0;
+  char c1;
   cfc_error_e cfc_rc;
 
   if (locale == NULL || locale[0] == '\0' || catalog_path == NULL) {
@@ -91,8 +71,19 @@ cmn_error_e cmn_i18n_init(const char *locale, const char *catalog_path) {
     return cmn_error_map_cfc(cfc_rc);
   }
 
+  c0 = locale[0];
+  c1 = locale[1];
+  if (c0 >= 'A' && c0 <= 'Z') {
+    c0 = (char)(c0 + ('a' - 'A'));
+  }
+  if (c1 >= 'A' && c1 <= 'Z') {
+    c1 = (char)(c1 + ('a' - 'A'));
+  }
   default_greeting =
-      is_arabic_primary_locale(locale) ? "مرحبا بالعالم" : "Hello, World!";
+      (c0 == 'a' && c1 == 'r' &&
+       (locale[2] == '\0' || locale[2] == '-' || locale[2] == '_'))
+          ? "مرحبا بالعالم"
+          : "Hello, World!";
   cfc_rc = cfc_i18n_set(i18n, locale, "hello_world", default_greeting);
   if (cfc_rc != CFC_OK) {
     return cmn_error_map_cfc(cfc_rc);

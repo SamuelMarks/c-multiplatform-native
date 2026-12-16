@@ -56,14 +56,24 @@ extern "C" {
  * @{
  */
 
-#if defined(_MSC_VER)
+#if defined(_MSC_VER) ||                                                       \
+    (defined(_WIN32) && !defined(_UCRT) &&                                     \
+     (!defined(__USE_MINGW_ANSI_STDIO) || !__USE_MINGW_ANSI_STDIO))
 /** @brief Format specifier for signed 64-bit integers (`int64_t`). */
 #define CMN_INT64_FMT "%I64d"
 /** @brief Format specifier for unsigned 64-bit integers (`uint64_t`). */
 #define CMN_UINT64_FMT "%I64u"
+#if defined(_MSC_VER)
 /** @brief Format specifier for `size_t`. */
 #define CMN_SIZE_FMT "%Iu"
-#elif defined(__LP64__) || defined(_LP64)
+#elif defined(_WIN64)
+/** @brief Format specifier for `size_t`. */
+#define CMN_SIZE_FMT "%I64u"
+#else
+/** @brief Format specifier for `size_t`. */
+#define CMN_SIZE_FMT "%lu"
+#endif
+#elif (defined(__LP64__) || defined(_LP64)) && !defined(__APPLE__)
 /** @brief Format specifier for signed 64-bit integers (`int64_t`). */
 #define CMN_INT64_FMT "%ld"
 /** @brief Format specifier for unsigned 64-bit integers (`uint64_t`). */
@@ -75,8 +85,13 @@ extern "C" {
 #define CMN_INT64_FMT "%lld"
 /** @brief Format specifier for unsigned 64-bit integers (`uint64_t`). */
 #define CMN_UINT64_FMT "%llu"
+#if defined(_WIN64)
+/** @brief Format specifier for `size_t`. */
+#define CMN_SIZE_FMT "%llu"
+#else
 /** @brief Format specifier for `size_t`. */
 #define CMN_SIZE_FMT "%lu"
+#endif
 #endif
 
 /** @brief Format specifier for signed 32-bit integers (`int32_t` / `int`). */

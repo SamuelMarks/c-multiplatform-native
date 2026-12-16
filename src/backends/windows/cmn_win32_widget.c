@@ -5,7 +5,10 @@
 #include "cmn/memory.h"
 #include "cmn/string_safe.h"
 #include "cmn/a11y_i18n.h"
+#if !defined(_MSC_VER) || (_MSC_VER >= 1500)
 #include <shobjidl.h>
+#endif
+#include <commdlg.h>
 #include <commctrl.h>
 #include <string.h>
 /* clang-format on */
@@ -318,8 +321,8 @@ static cmn_error_e win32_paint_custom_widget(HWND hwnd, HDC hdc,
  * @param lParam Second message parameter.
  * @return LRESULT message result.
  */
-static LRESULT CALLBACK cmn_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam,
-                                     LPARAM lParam) {
+static LRESULT CALLBACK emit_cmn_wnd_proc(HWND hwnd, UINT msg, WPARAM wParam,
+                                          LPARAM lParam) {
   if (msg == WM_PAINT) {
     cmn_widget_header_t *hdr =
         (cmn_widget_header_t *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
@@ -414,7 +417,7 @@ static cmn_error_e register_window_class(void) {
       g_win32_ui_font = CreateFontIndirectW(&ncm.lfMessageFont);
     }
     wc.cbSize = sizeof(WNDCLASSEXW);
-    wc.lpfnWndProc = cmn_wnd_proc;
+    wc.lpfnWndProc = emit_cmn_wnd_proc;
     wc.hInstance = GetModuleHandle(NULL);
     wc.lpszClassName = CMN_WND_CLASS;
     wc.hCursor = LoadCursor(NULL, IDC_ARROW);
@@ -512,10 +515,21 @@ static cmn_error_e win32_write_png_chunk(HANDLE hFile, const char type[4],
   if (rc != CMN_SUCCESS) {
     return rc;
   }
+#if defined(_MSC_VER) && (_MSC_VER >= 1400)
+  if (memcpy_s(crc_input, (size_t)len + 4u, type, 4u) != 0) {
+    return cmn_error_combine(CMN_ERR_IO, cmn_free((void **)&crc_input));
+  }
+  if (len > 0 && data != NULL) {
+    if (memcpy_s(crc_input + 4, (size_t)len, data, (size_t)len) != 0) {
+      return cmn_error_combine(CMN_ERR_IO, cmn_free((void **)&crc_input));
+    }
+  }
+#else
   memcpy(crc_input, type, 4);
   if (len > 0 && data != NULL) {
     memcpy(crc_input + 4, data, (size_t)len);
   }
+#endif
   crc_rc = win32_crc32(crc_input, (size_t)len + 4u, &crc);
   if (crc_rc != CMN_SUCCESS) {
     return cmn_error_combine(crc_rc, cmn_free((void **)&crc_input));
@@ -782,7 +796,15 @@ cmn_error_e cmn_automation_capture_screenshot(cmn_window_t *win,
     zlib_stream[zpos++] = (unsigned char)((len16 >> 8) & 0xFFu);
     zlib_stream[zpos++] = (unsigned char)(nlen16 & 0xFFu);
     zlib_stream[zpos++] = (unsigned char)((nlen16 >> 8) & 0xFFu);
+#if defined(_MSC_VER) && (_MSC_VER >= 1400)
+    if (memcpy_s(zlib_stream + zpos, zlib_size - zpos, raw_scanlines + offset,
+                 chunk) != 0) {
+      rc = CMN_ERR_IO;
+      goto cleanup;
+    }
+#else
     memcpy(zlib_stream + zpos, raw_scanlines + offset, chunk);
+#endif
     zpos += chunk;
     offset += chunk;
   }
@@ -1432,10 +1454,10 @@ cmn_error_e cmn_button_create(cmn_button_t **out_button) {
   }
   btn->cmd_id = (slot >= 0) ? (100 + slot) : 0;
 
-  btn->hwnd = CreateWindowExW(
-      0, L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 0, 0, 100, 30,
-      g_win32_parking_hwnd, (HMENU)(intptr_t)btn->cmd_id, GetModuleHandle(NULL),
-      NULL);
+  btn->hwnd =
+      CreateWindowExW(0, L"BUTTON", L"", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                      0, 0, 100, 30, g_win32_parking_hwnd,
+                      (HMENU)(INT_PTR)btn->cmd_id, GetModuleHandle(NULL), NULL);
   rc = win32_check_map_rc(cmn_handle_map_add((void *)btn->hwnd, btn));
   if (rc != CMN_SUCCESS) {
     goto cleanup;
@@ -2236,7 +2258,7 @@ cmn_error_e cmn_filepicker_show_dialog(cmn_filepicker_t *filepicker) {
 
 #ifdef CMN_TESTING
   return cmn_strcpy_s(filepicker->path, sizeof(filepicker->path), "/tmp/test");
-#else
+#elif defined(__IFileOpenDialog_INTERFACE_DEFINED__)
   {
     IFileOpenDialog *pFileOpen;
     HRESULT hr = CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_ALL,
@@ -2264,6 +2286,26 @@ cmn_error_e cmn_filepicker_show_dialog(cmn_filepicker_t *filepicker) {
         }
       }
       pFileOpen->lpVtbl->Release(pFileOpen);
+    }
+  }
+  return CMN_SUCCESS;
+#else
+  {
+    OPENFILENAMEW ofn;
+    WCHAR szFile[MAX_PATH];
+    memset(&ofn, 0, sizeof(ofn));
+    szFile[0] = L'\0';
+    ofn.lStructSize = sizeof(ofn);
+    ofn.lpstrFile = szFile;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.Flags = OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST;
+    if (GetOpenFileNameW(&ofn)) {
+      int len =
+          WideCharToMultiByte(CP_UTF8, 0, szFile, -1, NULL, 0, NULL, NULL);
+      if (len > 0 && len < MAX_PATH) {
+        WideCharToMultiByte(CP_UTF8, 0, szFile, -1, filepicker->path, len, NULL,
+                            NULL);
+      }
     }
   }
   return CMN_SUCCESS;

@@ -1404,94 +1404,6 @@ cmn_error_e cmn_grid_get_effective_columns(const cmn_grid_t *grid,
 }
 
 /**
- * @brief Resolves pixel sizes and starting offsets for a 1D array of grid
- * tracks (`px`, `fr`, `auto`, `minmax`).
- * @param tracks Track template definitions.
- * @param count Number of tracks (`>= 1`).
- * @param avail_space Total available space along this axis (after padding).
- * @param gap Gap between adjacent tracks in pixels.
- * @param intrinsic_max Array of `count` maximum intrinsic item sizes.
- * @param start_padding Leading padding offset (`left` or `top`).
- * @param out_sizes Output array of `count` resolved track sizes.
- * @param out_offsets Output array of `count` resolved track offsets.
- * @return Number of resolved tracks.
- */
-static size_t calc_resolve_grid_tracks(const cmn_grid_track_t *tracks,
-                                       size_t count, int avail_space, int gap,
-                                       const int *intrinsic_max,
-                                       int start_padding, int *out_sizes,
-                                       int *out_offsets) {
-  size_t i;
-  int used = 0;
-  float total_fr = 0.0f;
-  int rem;
-  int cursor = start_padding;
-
-  if (count > 1) {
-    used += (int)(count - 1) * gap;
-  }
-
-  for (i = 0; i < count; ++i) {
-    switch (tracks[i].unit) {
-    case CMN_GRID_UNIT_PX:
-      out_sizes[i] = (int)tracks[i].value;
-      used += out_sizes[i];
-      break;
-    case CMN_GRID_UNIT_AUTO:
-      out_sizes[i] = intrinsic_max[i];
-      used += out_sizes[i];
-      break;
-    case CMN_GRID_UNIT_MINMAX:
-      out_sizes[i] = tracks[i].min_px;
-      used += out_sizes[i];
-      total_fr += 1.0f;
-      break;
-    default:
-      out_sizes[i] = 0;
-      total_fr += (tracks[i].value > 0.0f) ? tracks[i].value : 1.0f;
-      break;
-    }
-  }
-
-  rem = avail_space - used;
-  if (rem > 0 && total_fr > 0.0f) {
-    int distributed = 0;
-    size_t last_fr_idx = 0;
-    for (i = 0; i < count; ++i) {
-      if (tracks[i].unit == CMN_GRID_UNIT_FR ||
-          tracks[i].unit == CMN_GRID_UNIT_MINMAX) {
-        last_fr_idx = i;
-      }
-    }
-    for (i = 0; i < count; ++i) {
-      if (tracks[i].unit == CMN_GRID_UNIT_FR ||
-          tracks[i].unit == CMN_GRID_UNIT_MINMAX) {
-        float weight =
-            (tracks[i].unit == CMN_GRID_UNIT_FR && tracks[i].value > 0.0f)
-                ? tracks[i].value
-                : 1.0f;
-        int share = (i == last_fr_idx)
-                        ? (rem - distributed)
-                        : (int)(((float)rem * weight) / total_fr);
-        distributed += share;
-        out_sizes[i] += share;
-        if (tracks[i].unit == CMN_GRID_UNIT_MINMAX && tracks[i].max_px > 0 &&
-            out_sizes[i] > tracks[i].max_px) {
-          out_sizes[i] = tracks[i].max_px;
-        }
-      }
-    }
-  }
-
-  for (i = 0; i < count; ++i) {
-    out_offsets[i] = cursor;
-    cursor += out_sizes[i] + gap;
-  }
-
-  return count;
-}
-
-/**
  * @brief Computes the responsive CSS Grid layout for the given available width
  * and height, updating all child rectangles, nested layout containers, and
  * native widget bounds.
@@ -1701,15 +1613,80 @@ cmn_error_e cmn_grid_compute_layout(cmn_grid_t *grid, int available_width,
   }
 
   /* 4. Resolve column and row track sizes & offsets */
-  grid->effective_col_count = calc_resolve_grid_tracks(
-      active_cols, num_cols, inner_w, grid->column_gap, col_intrinsic,
-      grid->padding.left, col_sizes, col_offsets);
-  row_sizes[0] = 0;
-  row_sizes[0] += (int)(calc_resolve_grid_tracks(active_rows, num_rows, inner_h,
-                                                 grid->row_gap, row_intrinsic,
-                                                 grid->padding.top, row_sizes,
-                                                 row_offsets) *
-                        0u);
+  grid->effective_col_count = num_cols;
+  {
+    size_t axis;
+    for (axis = 0u; axis < 2u; ++axis) {
+      const cmn_grid_track_t *tracks = (axis == 0u) ? active_cols : active_rows;
+      size_t count = (axis == 0u) ? num_cols : num_rows;
+      int avail_space = (axis == 0u) ? inner_w : inner_h;
+      int gap = (axis == 0u) ? grid->column_gap : grid->row_gap;
+      const int *intrinsic_max = (axis == 0u) ? col_intrinsic : row_intrinsic;
+      int cursor = (axis == 0u) ? grid->padding.left : grid->padding.top;
+      int *out_sizes = (axis == 0u) ? col_sizes : row_sizes;
+      int *out_offsets = (axis == 0u) ? col_offsets : row_offsets;
+      int used = (count > 1u) ? ((int)(count - 1u) * gap) : 0;
+      float total_fr = 0.0f;
+      int rem;
+
+      for (i = 0u; i < count; ++i) {
+        switch (tracks[i].unit) {
+        case CMN_GRID_UNIT_PX:
+          out_sizes[i] = (int)tracks[i].value;
+          used += out_sizes[i];
+          break;
+        case CMN_GRID_UNIT_AUTO:
+          out_sizes[i] = intrinsic_max[i];
+          used += out_sizes[i];
+          break;
+        case CMN_GRID_UNIT_MINMAX:
+          out_sizes[i] = tracks[i].min_px;
+          used += out_sizes[i];
+          total_fr += 1.0f;
+          break;
+        default:
+          out_sizes[i] = 0;
+          total_fr += (tracks[i].value > 0.0f) ? tracks[i].value : 1.0f;
+          break;
+        }
+      }
+
+      rem = avail_space - used;
+      if (rem > 0 && total_fr > 0.0f) {
+        int distributed = 0;
+        size_t last_fr_idx = 0u;
+        for (i = 0u; i < count; ++i) {
+          if (tracks[i].unit == CMN_GRID_UNIT_FR ||
+              tracks[i].unit == CMN_GRID_UNIT_MINMAX) {
+            last_fr_idx = i;
+          }
+        }
+        for (i = 0u; i < count; ++i) {
+          if (tracks[i].unit == CMN_GRID_UNIT_FR ||
+              tracks[i].unit == CMN_GRID_UNIT_MINMAX) {
+            float weight =
+                (tracks[i].unit == CMN_GRID_UNIT_FR && tracks[i].value > 0.0f)
+                    ? tracks[i].value
+                    : 1.0f;
+            int share = (i == last_fr_idx)
+                            ? (rem - distributed)
+                            : (int)(((float)rem * weight) / total_fr);
+            distributed += share;
+            out_sizes[i] += share;
+            if (tracks[i].unit == CMN_GRID_UNIT_MINMAX &&
+                tracks[i].max_px > 0 && out_sizes[i] > tracks[i].max_px) {
+              out_sizes[i] = tracks[i].max_px;
+            }
+          }
+        }
+      }
+
+      for (i = 0u; i < count; ++i) {
+        out_offsets[i] = cursor;
+        cursor += out_sizes[i] + gap;
+      }
+    }
+  }
 
   /* 5. Compute each child's bounding rectangle within its spanned cell(s) */
   for (i = 0; i < grid->child_count; ++i) {

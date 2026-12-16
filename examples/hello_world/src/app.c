@@ -30,12 +30,15 @@ static cmn_error_e handle_button_click(void *userdata) {
 }
 
 /**
- * @brief Preserves the first non-zero integer status code during teardown.
+ * @brief Preserves the first non-success `cmn_error_e` during teardown.
  * @param cur Previously accumulated status code.
  * @param next Newly observed status code.
- * @return `cur` if non-zero, otherwise `next`.
+ * @return `cur` if non-success, otherwise `next`.
  */
-static int calc_acc_err(int cur, int next) { return (cur != 0) ? cur : next; }
+static CMN_NO_DISCARD cmn_error_e combine_teardown_destroy(cmn_error_e cur,
+                                                           cmn_error_e next) {
+  return (cur != CMN_SUCCESS) ? cur : next;
+}
 
 /**
  * @brief Releases any partially allocated fields of `ctx` and `ctx` itself.
@@ -44,29 +47,29 @@ static int calc_acc_err(int cur, int next) { return (cur != 0) ? cur : next; }
  */
 static cmn_error_e hello_world_ctx_free(hello_world_app_t **ctx_ptr) {
   hello_world_app_t *ctx = *ctx_ptr;
-  int acc = 0;
+  cmn_error_e acc = CMN_SUCCESS;
 
   *ctx_ptr = NULL;
   if (ctx->textview != NULL) {
-    acc = calc_acc_err(acc, (int)cmn_textview_destroy(&ctx->textview));
+    acc = combine_teardown_destroy(acc, cmn_textview_destroy(&ctx->textview));
   }
   if (ctx->button != NULL) {
-    acc = calc_acc_err(acc, (int)cmn_button_destroy(&ctx->button));
+    acc = combine_teardown_destroy(acc, cmn_button_destroy(&ctx->button));
   }
   if (ctx->label != NULL) {
-    acc = calc_acc_err(acc, (int)cmn_label_destroy(&ctx->label));
+    acc = combine_teardown_destroy(acc, cmn_label_destroy(&ctx->label));
   }
   if (ctx->flex != NULL) {
-    acc = calc_acc_err(acc, (int)cmn_flex_destroy(&ctx->flex));
+    acc = combine_teardown_destroy(acc, cmn_flex_destroy(&ctx->flex));
   }
   if (ctx->window != NULL) {
-    acc = calc_acc_err(acc, (int)cmn_window_destroy(&ctx->window));
+    acc = combine_teardown_destroy(acc, cmn_window_destroy(&ctx->window));
   }
   if (ctx->app != NULL) {
-    acc = calc_acc_err(acc, (int)cmn_app_destroy(&ctx->app));
+    acc = combine_teardown_destroy(acc, cmn_app_destroy(&ctx->app));
   }
-  acc = calc_acc_err(acc, (int)cmn_free((void **)&ctx));
-  return (cmn_error_e)acc;
+  acc = combine_teardown_destroy(acc, cmn_free((void **)&ctx));
+  return acc;
 }
 
 /**

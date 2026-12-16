@@ -12,3 +12,79 @@ jobs:
     uses: SamuelMarks/c-ci/.github/workflows/c-cmake-ci.yml@master
     with:
       extra_apt_packages: "libgtk-3-dev"
+
+  ast-and-coverage-gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Checkout c-ci hooks
+        uses: actions/checkout@v7
+        with:
+          repository: SamuelMarks/c-ci
+          ref: master
+          path: .c-ci
+
+      - name: Install analysis dependencies
+        run: |
+          DEBIAN_FRONTEND=noninteractive sudo apt-get update
+          DEBIAN_FRONTEND=noninteractive sudo apt-get install -y clang libclang-dev clang-format doxygen gcovr libgtk-3-dev python3-pip
+          python3 -m pip install --upgrade libclang gcovr
+
+      - name: Configure with compile_commands.json and coverage
+        run: |
+          cmake -S . -B build_gcc -DBUILD_TESTING=ON -DCMN_ENABLE_COVERAGE=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          cmake --build build_gcc --parallel
+
+      - name: Run unit tests
+        run: ctest --test-dir build_gcc --output-on-failure
+
+      - name: Check clang-format
+        run: |
+          find include src tests examples -name '*.h' -o -name '*.c' | xargs clang-format --dry-run --Werror --style=LLVM
+
+      - name: Check enum returns (libclang)
+        run: |
+          python3 .c-ci/precommit_hooks/check_enum_returns_clang.py -p build_gcc --exclude-files '*/backends/android/*' src include examples
+
+      - name: Check no-discard void casts (libclang)
+        run: |
+          python3 .c-ci/precommit_hooks/check_no_discard_void_clang.py --build-dir build_gcc --no-default-exceptions src include tests examples
+
+      - name: Check strict error percolation (libclang)
+        run: |
+          mapfile -t CLANG_ARGS < <(python3 -c '
+          import json, shlex, subprocess
+          res_dir = subprocess.check_output(["clang", "-print-resource-dir"], text=True).strip()
+          print("-resource-dir")
+          print(res_dir)
+          db = json.load(open("build_gcc/compile_commands.json"))
+          seen = set()
+          for entry in db:
+              if "/src/" in entry.get("file", ""):
+                  toks = shlex.split(entry["command"]) if "command" in entry else entry["arguments"]
+                  i = 0
+                  while i < len(toks):
+                      t = toks[i]
+                      if t in ("-I", "-isystem", "-isysroot", "-D") and i + 1 < len(toks):
+                          pair = (t, toks[i + 1])
+                          if pair not in seen:
+                              seen.add(pair)
+                              print(t)
+                              print(toks[i + 1])
+                          i += 2
+                          continue
+                      if t.startswith(("-I", "-isystem", "-D")) and t not in seen:
+                          seen.add(t)
+                          print(t)
+                      i += 1
+          ')
+          python3 .c-ci/precommit_hooks/check_error_percolation_clang.py src examples --compile-args "${CLANG_ARGS[@]}"
+
+      - name: Verify 100% Doxygen documentation and test branch coverage
+        run: |
+          (cd docs && doxygen Doxyfile)
+          python3 scripts/update-shields.py
+          gcovr -s --txt-metric branch -r . --gcov-exclude-directories '.*build_(apple)?clang.*' -f 'src/.*' -f 'include/.*' -e 'src/backends/.*' --fail-under-line 100 --fail-under-function 100 --fail-under-branch 100

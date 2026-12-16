@@ -29,7 +29,7 @@ static cmn_error_e write_temp_file_helper(const char *path,
   size_t len = strlen(content);
   size_t written;
 
-#if defined(_MSC_VER)
+#if defined(_MSC_VER) && (_MSC_VER >= 1400)
   if (fopen_s(&fp, path, "wb") != 0) {
     fp = NULL;
   }
@@ -402,6 +402,7 @@ TEST test_preferences_and_encrypted_secrets(void) {
   double f64_val = 0.0;
   cmn_bool_t b_val = CMN_FALSE;
   cmn_bool_t exists = CMN_FALSE;
+  char default_theme[] = "light";
 
   ASSERT_EQ(CMN_ERR_INVAL, cmn_preferences_open(NULL, NULL));
   ASSERT_EQ(CMN_ERR_INVAL, cmn_preferences_close(NULL));
@@ -420,7 +421,7 @@ TEST test_preferences_and_encrypted_secrets(void) {
   ASSERT_EQ(CMN_FALSE, exists);
 
   memset(&def_pay, 0, sizeof(def_pay));
-  def_pay.str_val = (char *)(size_t) "light";
+  def_pay.str_val = default_theme;
   ASSERT_EQ(CMN_SUCCESS,
             cmn_preferences_observe_key(prefs, "theme", def_pay,
                                         CFC_SIGNAL_TYPE_STRING, &theme_sig));

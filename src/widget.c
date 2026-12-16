@@ -127,44 +127,45 @@ cmn_error_e cmn_widget_get_kind(const void *ptr, cmn_widget_kind_e *out_kind) {
 }
 
 /**
- * @brief Internal predicate checking whether `ptr` is an initialized widget of
- * any kind.
+ * @brief Validates that `ptr` is an initialized widget of any kind.
  * @param ptr Pointer to inspect.
- * @return 1 if initialized widget handle, 0 otherwise.
+ * @return CMN_SUCCESS if initialized widget handle, CMN_ERR_INVAL otherwise.
  */
-static int is_any_widget(const void *ptr) {
+static CMN_NO_DISCARD cmn_error_e validate_any_widget(const void *ptr) {
   const cmn_widget_header_t *hdr = (const cmn_widget_header_t *)ptr;
-  return (hdr != NULL && hdr->magic == CMN_WIDGET_MAGIC) ? 1 : 0;
+  return (hdr != NULL && hdr->magic == CMN_WIDGET_MAGIC) ? CMN_SUCCESS
+                                                         : CMN_ERR_INVAL;
 }
 
 /**
- * @brief Internal predicate checking whether `ptr` is a visual layoutable
- * widget (excluding menu, filepicker, and colorpicker dialogs).
+ * @brief Validates that `ptr` is a visual layoutable widget (excluding menu,
+ * filepicker, and colorpicker dialogs).
  * @param ptr Pointer to inspect.
- * @return 1 if visual widget handle, 0 otherwise.
+ * @return CMN_SUCCESS if visual widget handle, CMN_ERR_INVAL otherwise.
  */
-static int is_visual_widget(const void *ptr) {
+static CMN_NO_DISCARD cmn_error_e validate_visual_widget(const void *ptr) {
   const cmn_widget_header_t *hdr = (const cmn_widget_header_t *)ptr;
   return (hdr != NULL && hdr->magic == CMN_WIDGET_MAGIC &&
           hdr->kind != CMN_WIDGET_KIND_MENU &&
           hdr->kind != CMN_WIDGET_KIND_FILEPICKER &&
           hdr->kind != CMN_WIDGET_KIND_COLORPICKER)
-             ? 1
-             : 0;
+             ? CMN_SUCCESS
+             : CMN_ERR_INVAL;
 }
 
 /**
- * @brief Internal predicate checking whether `ptr` has `expected_kind`.
+ * @brief Validates that `ptr` is an initialized widget with `expected_kind`.
  * @param ptr Pointer to inspect.
  * @param expected_kind Expected `cmn_widget_kind_e`.
- * @return 1 on match, 0 otherwise.
+ * @return CMN_SUCCESS on match, CMN_ERR_INVAL otherwise.
  */
-static int is_valid_kind(const void *ptr, cmn_widget_kind_e expected_kind) {
+static CMN_NO_DISCARD cmn_error_e
+validate_widget_kind(const void *ptr, cmn_widget_kind_e expected_kind) {
   const cmn_widget_header_t *hdr = (const cmn_widget_header_t *)ptr;
   return (hdr != NULL && hdr->magic == CMN_WIDGET_MAGIC &&
           hdr->kind == expected_kind)
-             ? 1
-             : 0;
+             ? CMN_SUCCESS
+             : CMN_ERR_INVAL;
 }
 
 /**
@@ -177,8 +178,13 @@ static int is_valid_kind(const void *ptr, cmn_widget_kind_e expected_kind) {
  */
 static cmn_error_e upcast_checked(void *ptr, cmn_widget_kind_e expected_kind,
                                   void **out_target) {
-  if (out_target == NULL || !is_valid_kind(ptr, expected_kind)) {
+  cmn_error_e rc;
+  if (out_target == NULL) {
     return CMN_ERR_INVAL;
+  }
+  rc = validate_widget_kind(ptr, expected_kind);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   *out_target = ptr;
   return CMN_SUCCESS;
@@ -267,9 +273,14 @@ static cmn_error_e alloc_and_init_widget(size_t size, cmn_widget_kind_e kind,
  */
 static cmn_error_e destroy_extended_widget(void **ptr,
                                            cmn_widget_kind_e expected_kind) {
+  cmn_error_e rc;
   cmn_widget_header_t *hdr;
-  if (ptr == NULL || !is_valid_kind(*ptr, expected_kind)) {
+  if (ptr == NULL) {
     return CMN_ERR_INVAL;
+  }
+  rc = validate_widget_kind(*ptr, expected_kind);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   hdr = (cmn_widget_header_t *)*ptr;
   if (hdr->bound_widget_ref != NULL) {
@@ -425,8 +436,13 @@ cmn_error_e cmn_grid_as_widget(cmn_grid_t *grid, cmn_widget_t **out_widget) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_widget_set_bounds(void *widget, cmn_rect_t bounds) {
-  if (bounds.width < 0 || bounds.height < 0 || !is_visual_widget(widget)) {
+  cmn_error_e rc;
+  if (bounds.width < 0 || bounds.height < 0) {
     return CMN_ERR_INVAL;
+  }
+  rc = validate_visual_widget(widget);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   ((cmn_widget_header_t *)widget)->bounds = bounds;
   return CMN_SUCCESS;
@@ -440,8 +456,13 @@ cmn_error_e cmn_widget_set_bounds(void *widget, cmn_rect_t bounds) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_widget_get_bounds(const void *widget, cmn_rect_t *out_bounds) {
-  if (out_bounds == NULL || !is_visual_widget(widget)) {
+  cmn_error_e rc;
+  if (out_bounds == NULL) {
     return CMN_ERR_INVAL;
+  }
+  rc = validate_visual_widget(widget);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   *out_bounds = ((const cmn_widget_header_t *)widget)->bounds;
   return CMN_SUCCESS;
@@ -507,7 +528,12 @@ cmn_error_e cmn_checkbox_create_tristate(cmn_checkbox_t **out_checkbox) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_checkbox_set_text(cmn_checkbox_t *checkbox, const char *text) {
-  if (!is_valid_kind(checkbox, CMN_WIDGET_KIND_CHECKBOX) || text == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(checkbox, CMN_WIDGET_KIND_CHECKBOX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (text == NULL) {
     return CMN_ERR_INVAL;
   }
   return sync_after_op(
@@ -523,7 +549,12 @@ cmn_error_e cmn_checkbox_set_text(cmn_checkbox_t *checkbox, const char *text) {
  */
 cmn_error_e cmn_checkbox_get_text(const cmn_checkbox_t *checkbox,
                                   const char **out_text) {
-  if (!is_valid_kind(checkbox, CMN_WIDGET_KIND_CHECKBOX) || out_text == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(checkbox, CMN_WIDGET_KIND_CHECKBOX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_text == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_text = checkbox->text;
@@ -539,8 +570,12 @@ cmn_error_e cmn_checkbox_get_text(const cmn_checkbox_t *checkbox,
  */
 cmn_error_e cmn_checkbox_set_state(cmn_checkbox_t *checkbox,
                                    cmn_check_state_e state) {
-  if (!is_valid_kind(checkbox, CMN_WIDGET_KIND_CHECKBOX) ||
-      (unsigned int)state > (unsigned int)CMN_CHECK_MIXED ||
+  cmn_error_e rc;
+  rc = validate_widget_kind(checkbox, CMN_WIDGET_KIND_CHECKBOX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if ((unsigned int)state > (unsigned int)CMN_CHECK_MIXED ||
       (state == CMN_CHECK_MIXED && !checkbox->is_tristate)) {
     return CMN_ERR_INVAL;
   }
@@ -556,7 +591,12 @@ cmn_error_e cmn_checkbox_set_state(cmn_checkbox_t *checkbox,
  */
 cmn_error_e cmn_checkbox_get_state(const cmn_checkbox_t *checkbox,
                                    cmn_check_state_e *out_state) {
-  if (!is_valid_kind(checkbox, CMN_WIDGET_KIND_CHECKBOX) || out_state == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(checkbox, CMN_WIDGET_KIND_CHECKBOX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_state == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_state = checkbox->state;
@@ -573,8 +613,10 @@ cmn_error_e cmn_checkbox_get_state(const cmn_checkbox_t *checkbox,
 cmn_error_e cmn_checkbox_set_on_toggle(cmn_checkbox_t *checkbox,
                                        cmn_checkbox_toggle_fn cb,
                                        void *userdata) {
-  if (!is_valid_kind(checkbox, CMN_WIDGET_KIND_CHECKBOX)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(checkbox, CMN_WIDGET_KIND_CHECKBOX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   checkbox->on_toggle = cb;
   checkbox->userdata = userdata;
@@ -609,8 +651,10 @@ cmn_checkbox_fire_callbacks(cmn_checkbox_t *checkbox, cmn_error_e sync_rc) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_checkbox_trigger_toggle(cmn_checkbox_t *checkbox) {
-  if (!is_valid_kind(checkbox, CMN_WIDGET_KIND_CHECKBOX)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(checkbox, CMN_WIDGET_KIND_CHECKBOX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   checkbox->state =
       (checkbox->state == CMN_CHECK_ON) ? CMN_CHECK_OFF : CMN_CHECK_ON;
@@ -669,8 +713,12 @@ cmn_error_e cmn_radiobutton_create(cmn_radiobutton_t **out_radiobutton) {
  */
 cmn_error_e cmn_radiobutton_set_text(cmn_radiobutton_t *radiobutton,
                                      const char *text) {
-  if (!is_valid_kind(radiobutton, CMN_WIDGET_KIND_RADIOBUTTON) ||
-      text == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(radiobutton, CMN_WIDGET_KIND_RADIOBUTTON);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (text == NULL) {
     return CMN_ERR_INVAL;
   }
   return sync_after_op(
@@ -686,8 +734,12 @@ cmn_error_e cmn_radiobutton_set_text(cmn_radiobutton_t *radiobutton,
  */
 cmn_error_e cmn_radiobutton_get_text(const cmn_radiobutton_t *radiobutton,
                                      const char **out_text) {
-  if (!is_valid_kind(radiobutton, CMN_WIDGET_KIND_RADIOBUTTON) ||
-      out_text == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(radiobutton, CMN_WIDGET_KIND_RADIOBUTTON);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_text == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_text = radiobutton->text;
@@ -702,8 +754,12 @@ cmn_error_e cmn_radiobutton_get_text(const cmn_radiobutton_t *radiobutton,
  */
 cmn_error_e cmn_radiobutton_set_selected(cmn_radiobutton_t *radiobutton,
                                          cmn_bool_t selected) {
-  if (!is_valid_kind(radiobutton, CMN_WIDGET_KIND_RADIOBUTTON) ||
-      (selected != CMN_FALSE && selected != CMN_TRUE)) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(radiobutton, CMN_WIDGET_KIND_RADIOBUTTON);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if ((selected != CMN_FALSE && selected != CMN_TRUE)) {
     return CMN_ERR_INVAL;
   }
   radiobutton->selected = selected;
@@ -718,8 +774,12 @@ cmn_error_e cmn_radiobutton_set_selected(cmn_radiobutton_t *radiobutton,
  */
 cmn_error_e cmn_radiobutton_get_selected(const cmn_radiobutton_t *radiobutton,
                                          cmn_bool_t *out_selected) {
-  if (!is_valid_kind(radiobutton, CMN_WIDGET_KIND_RADIOBUTTON) ||
-      out_selected == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(radiobutton, CMN_WIDGET_KIND_RADIOBUTTON);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_selected == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_selected = radiobutton->selected;
@@ -736,8 +796,10 @@ cmn_error_e cmn_radiobutton_get_selected(const cmn_radiobutton_t *radiobutton,
 cmn_error_e cmn_radiobutton_set_on_select(cmn_radiobutton_t *radiobutton,
                                           cmn_radiobutton_select_fn cb,
                                           void *userdata) {
-  if (!is_valid_kind(radiobutton, CMN_WIDGET_KIND_RADIOBUTTON)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(radiobutton, CMN_WIDGET_KIND_RADIOBUTTON);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   radiobutton->on_select = cb;
   radiobutton->userdata = userdata;
@@ -750,8 +812,10 @@ cmn_error_e cmn_radiobutton_set_on_select(cmn_radiobutton_t *radiobutton,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_radiobutton_trigger_select(cmn_radiobutton_t *radiobutton) {
-  if (!is_valid_kind(radiobutton, CMN_WIDGET_KIND_RADIOBUTTON)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(radiobutton, CMN_WIDGET_KIND_RADIOBUTTON);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   radiobutton->selected = CMN_TRUE;
   if (radiobutton->on_select != NULL) {
@@ -813,8 +877,12 @@ cmn_error_e cmn_togglebutton_create(cmn_togglebutton_t **out_togglebutton) {
  */
 cmn_error_e cmn_togglebutton_set_text(cmn_togglebutton_t *togglebutton,
                                       const char *text) {
-  if (!is_valid_kind(togglebutton, CMN_WIDGET_KIND_TOGGLEBUTTON) ||
-      text == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(togglebutton, CMN_WIDGET_KIND_TOGGLEBUTTON);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (text == NULL) {
     return CMN_ERR_INVAL;
   }
   return sync_after_op(
@@ -830,8 +898,12 @@ cmn_error_e cmn_togglebutton_set_text(cmn_togglebutton_t *togglebutton,
  */
 cmn_error_e cmn_togglebutton_get_text(const cmn_togglebutton_t *togglebutton,
                                       const char **out_text) {
-  if (!is_valid_kind(togglebutton, CMN_WIDGET_KIND_TOGGLEBUTTON) ||
-      out_text == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(togglebutton, CMN_WIDGET_KIND_TOGGLEBUTTON);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_text == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_text = togglebutton->text;
@@ -846,8 +918,12 @@ cmn_error_e cmn_togglebutton_get_text(const cmn_togglebutton_t *togglebutton,
  */
 cmn_error_e cmn_togglebutton_set_toggled(cmn_togglebutton_t *togglebutton,
                                          cmn_bool_t toggled) {
-  if (!is_valid_kind(togglebutton, CMN_WIDGET_KIND_TOGGLEBUTTON) ||
-      (toggled != CMN_FALSE && toggled != CMN_TRUE)) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(togglebutton, CMN_WIDGET_KIND_TOGGLEBUTTON);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if ((toggled != CMN_FALSE && toggled != CMN_TRUE)) {
     return CMN_ERR_INVAL;
   }
   togglebutton->toggled = toggled;
@@ -862,8 +938,12 @@ cmn_error_e cmn_togglebutton_set_toggled(cmn_togglebutton_t *togglebutton,
  */
 cmn_error_e cmn_togglebutton_get_toggled(const cmn_togglebutton_t *togglebutton,
                                          cmn_bool_t *out_toggled) {
-  if (!is_valid_kind(togglebutton, CMN_WIDGET_KIND_TOGGLEBUTTON) ||
-      out_toggled == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(togglebutton, CMN_WIDGET_KIND_TOGGLEBUTTON);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_toggled == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_toggled = togglebutton->toggled;
@@ -880,8 +960,10 @@ cmn_error_e cmn_togglebutton_get_toggled(const cmn_togglebutton_t *togglebutton,
 cmn_error_e cmn_togglebutton_set_on_toggle(cmn_togglebutton_t *togglebutton,
                                            cmn_togglebutton_toggle_fn cb,
                                            void *userdata) {
-  if (!is_valid_kind(togglebutton, CMN_WIDGET_KIND_TOGGLEBUTTON)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(togglebutton, CMN_WIDGET_KIND_TOGGLEBUTTON);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   togglebutton->on_toggle = cb;
   togglebutton->userdata = userdata;
@@ -894,8 +976,10 @@ cmn_error_e cmn_togglebutton_set_on_toggle(cmn_togglebutton_t *togglebutton,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_togglebutton_trigger_toggle(cmn_togglebutton_t *togglebutton) {
-  if (!is_valid_kind(togglebutton, CMN_WIDGET_KIND_TOGGLEBUTTON)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(togglebutton, CMN_WIDGET_KIND_TOGGLEBUTTON);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   togglebutton->toggled =
       (togglebutton->toggled == CMN_TRUE) ? CMN_FALSE : CMN_TRUE;
@@ -973,7 +1057,12 @@ cmn_error_e cmn_line_create_vertical(cmn_line_t **out_line) {
  */
 cmn_error_e cmn_line_is_vertical(const cmn_line_t *line,
                                  cmn_bool_t *out_vertical) {
-  if (!is_valid_kind(line, CMN_WIDGET_KIND_LINE) || out_vertical == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(line, CMN_WIDGET_KIND_LINE);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_vertical == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_vertical = line->vertical;
@@ -1044,7 +1133,12 @@ cmn_error_e cmn_slider_create_vertical(cmn_slider_t **out_slider) {
  */
 cmn_error_e cmn_slider_is_vertical(const cmn_slider_t *slider,
                                    cmn_bool_t *out_vertical) {
-  if (!is_valid_kind(slider, CMN_WIDGET_KIND_SLIDER) || out_vertical == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(slider, CMN_WIDGET_KIND_SLIDER);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_vertical == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_vertical = slider->vertical;
@@ -1058,8 +1152,12 @@ cmn_error_e cmn_slider_is_vertical(const cmn_slider_t *slider,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_slider_set_value(cmn_slider_t *slider, double value) {
-  if (!is_valid_kind(slider, CMN_WIDGET_KIND_SLIDER) || value < 0.0 ||
-      value > 1.0) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(slider, CMN_WIDGET_KIND_SLIDER);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (value < 0.0 || value > 1.0) {
     return CMN_ERR_INVAL;
   }
   slider->value = value;
@@ -1074,7 +1172,12 @@ cmn_error_e cmn_slider_set_value(cmn_slider_t *slider, double value) {
  */
 cmn_error_e cmn_slider_get_value(const cmn_slider_t *slider,
                                  double *out_value) {
-  if (!is_valid_kind(slider, CMN_WIDGET_KIND_SLIDER) || out_value == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(slider, CMN_WIDGET_KIND_SLIDER);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_value == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_value = slider->value;
@@ -1088,8 +1191,10 @@ cmn_error_e cmn_slider_get_value(const cmn_slider_t *slider,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_slider_set_steps(cmn_slider_t *slider, uint32_t steps) {
-  if (!is_valid_kind(slider, CMN_WIDGET_KIND_SLIDER)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(slider, CMN_WIDGET_KIND_SLIDER);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   slider->steps = steps;
   return cmn_backend_widget_sync(&slider->base);
@@ -1103,7 +1208,12 @@ cmn_error_e cmn_slider_set_steps(cmn_slider_t *slider, uint32_t steps) {
  */
 cmn_error_e cmn_slider_get_steps(const cmn_slider_t *slider,
                                  uint32_t *out_steps) {
-  if (!is_valid_kind(slider, CMN_WIDGET_KIND_SLIDER) || out_steps == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(slider, CMN_WIDGET_KIND_SLIDER);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_steps == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_steps = slider->steps;
@@ -1119,8 +1229,10 @@ cmn_error_e cmn_slider_get_steps(const cmn_slider_t *slider,
  */
 cmn_error_e cmn_slider_set_on_moved(cmn_slider_t *slider,
                                     cmn_slider_moved_fn cb, void *userdata) {
-  if (!is_valid_kind(slider, CMN_WIDGET_KIND_SLIDER)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(slider, CMN_WIDGET_KIND_SLIDER);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   slider->on_moved = cb;
   slider->userdata = userdata;
@@ -1135,8 +1247,9 @@ cmn_error_e cmn_slider_set_on_moved(cmn_slider_t *slider,
 cmn_error_e cmn_slider_trigger_moved(cmn_slider_t *slider) {
   cfc_signal_payload_u val;
   cmn_error_e rc;
-  if (!is_valid_kind(slider, CMN_WIDGET_KIND_SLIDER)) {
-    return CMN_ERR_INVAL;
+  rc = validate_widget_kind(slider, CMN_WIDGET_KIND_SLIDER);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   if (slider->on_moved != NULL) {
     rc = slider->on_moved(slider->userdata);
@@ -1197,8 +1310,12 @@ cmn_error_e cmn_progress_create(cmn_progress_t **out_progress) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_progress_set_value(cmn_progress_t *progress, double value) {
-  if (!is_valid_kind(progress, CMN_WIDGET_KIND_PROGRESS) || value < 0.0 ||
-      value > 1.0) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(progress, CMN_WIDGET_KIND_PROGRESS);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (value < 0.0 || value > 1.0) {
     return CMN_ERR_INVAL;
   }
   progress->value = value;
@@ -1214,7 +1331,12 @@ cmn_error_e cmn_progress_set_value(cmn_progress_t *progress, double value) {
  */
 cmn_error_e cmn_progress_get_value(const cmn_progress_t *progress,
                                    double *out_value) {
-  if (!is_valid_kind(progress, CMN_WIDGET_KIND_PROGRESS) || out_value == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(progress, CMN_WIDGET_KIND_PROGRESS);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_value == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_value = progress->value;
@@ -1230,8 +1352,12 @@ cmn_error_e cmn_progress_get_value(const cmn_progress_t *progress,
  */
 cmn_error_e cmn_progress_set_indeterminate(cmn_progress_t *progress,
                                            cmn_bool_t indeterminate) {
-  if (!is_valid_kind(progress, CMN_WIDGET_KIND_PROGRESS) ||
-      (indeterminate != CMN_FALSE && indeterminate != CMN_TRUE)) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(progress, CMN_WIDGET_KIND_PROGRESS);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if ((indeterminate != CMN_FALSE && indeterminate != CMN_TRUE)) {
     return CMN_ERR_INVAL;
   }
   progress->indeterminate = indeterminate;
@@ -1246,8 +1372,12 @@ cmn_error_e cmn_progress_set_indeterminate(cmn_progress_t *progress,
  */
 cmn_error_e cmn_progress_get_indeterminate(const cmn_progress_t *progress,
                                            cmn_bool_t *out_indeterminate) {
-  if (!is_valid_kind(progress, CMN_WIDGET_KIND_PROGRESS) ||
-      out_indeterminate == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(progress, CMN_WIDGET_KIND_PROGRESS);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_indeterminate == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_indeterminate = progress->indeterminate;
@@ -1309,8 +1439,10 @@ cmn_error_e cmn_updown_create(cmn_updown_t **out_updown) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_updown_set_value(cmn_updown_t *updown, double value) {
-  if (!is_valid_kind(updown, CMN_WIDGET_KIND_UPDOWN)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(updown, CMN_WIDGET_KIND_UPDOWN);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   updown->value = value;
   return cmn_backend_widget_sync(&updown->base);
@@ -1324,7 +1456,12 @@ cmn_error_e cmn_updown_set_value(cmn_updown_t *updown, double value) {
  */
 cmn_error_e cmn_updown_get_value(const cmn_updown_t *updown,
                                  double *out_value) {
-  if (!is_valid_kind(updown, CMN_WIDGET_KIND_UPDOWN) || out_value == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(updown, CMN_WIDGET_KIND_UPDOWN);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_value == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_value = updown->value;
@@ -1338,7 +1475,12 @@ cmn_error_e cmn_updown_get_value(const cmn_updown_t *updown,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_updown_set_step(cmn_updown_t *updown, double step) {
-  if (!is_valid_kind(updown, CMN_WIDGET_KIND_UPDOWN) || step <= 0.0) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(updown, CMN_WIDGET_KIND_UPDOWN);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (step <= 0.0) {
     return CMN_ERR_INVAL;
   }
   updown->step = step;
@@ -1352,7 +1494,12 @@ cmn_error_e cmn_updown_set_step(cmn_updown_t *updown, double step) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_updown_get_step(const cmn_updown_t *updown, double *out_step) {
-  if (!is_valid_kind(updown, CMN_WIDGET_KIND_UPDOWN) || out_step == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(updown, CMN_WIDGET_KIND_UPDOWN);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_step == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_step = updown->step;
@@ -1368,8 +1515,10 @@ cmn_error_e cmn_updown_get_step(const cmn_updown_t *updown, double *out_step) {
  */
 cmn_error_e cmn_updown_set_on_step(cmn_updown_t *updown, cmn_updown_step_fn cb,
                                    void *userdata) {
-  if (!is_valid_kind(updown, CMN_WIDGET_KIND_UPDOWN)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(updown, CMN_WIDGET_KIND_UPDOWN);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   updown->on_step = cb;
   updown->userdata = userdata;
@@ -1384,7 +1533,12 @@ cmn_error_e cmn_updown_set_on_step(cmn_updown_t *updown, cmn_updown_step_fn cb,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_updown_trigger_step(cmn_updown_t *updown, int direction) {
-  if (!is_valid_kind(updown, CMN_WIDGET_KIND_UPDOWN) || direction == 0) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(updown, CMN_WIDGET_KIND_UPDOWN);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (direction == 0) {
     return CMN_ERR_INVAL;
   }
   updown->value += (direction > 0) ? updown->step : -updown->step;
@@ -1445,7 +1599,11 @@ cmn_error_e cmn_popup_create(cmn_popup_t **out_popup) {
 cmn_error_e cmn_popup_add_item(cmn_popup_t *popup, const char *text) {
   uint32_t slot;
   cmn_error_e rc;
-  if (!is_valid_kind(popup, CMN_WIDGET_KIND_POPUP) || text == NULL) {
+  rc = validate_widget_kind(popup, CMN_WIDGET_KIND_POPUP);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (text == NULL) {
     return CMN_ERR_INVAL;
   }
   if (popup->count >= CMN_WIDGET_MAX_ITEMS) {
@@ -1469,8 +1627,12 @@ cmn_error_e cmn_popup_add_item(cmn_popup_t *popup, const char *text) {
  */
 cmn_error_e cmn_popup_set_item(cmn_popup_t *popup, uint32_t index,
                                const char *text) {
-  if (!is_valid_kind(popup, CMN_WIDGET_KIND_POPUP) || text == NULL ||
-      index >= popup->count) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(popup, CMN_WIDGET_KIND_POPUP);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (text == NULL || index >= popup->count) {
     return CMN_ERR_INVAL;
   }
   return sync_after_op(
@@ -1484,8 +1646,10 @@ cmn_error_e cmn_popup_set_item(cmn_popup_t *popup, uint32_t index,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_popup_clear(cmn_popup_t *popup) {
-  if (!is_valid_kind(popup, CMN_WIDGET_KIND_POPUP)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(popup, CMN_WIDGET_KIND_POPUP);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   popup->count = 0;
   popup->selected = 0;
@@ -1499,7 +1663,12 @@ cmn_error_e cmn_popup_clear(cmn_popup_t *popup) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_popup_get_count(const cmn_popup_t *popup, uint32_t *out_count) {
-  if (!is_valid_kind(popup, CMN_WIDGET_KIND_POPUP) || out_count == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(popup, CMN_WIDGET_KIND_POPUP);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_count == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_count = popup->count;
@@ -1513,7 +1682,12 @@ cmn_error_e cmn_popup_get_count(const cmn_popup_t *popup, uint32_t *out_count) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_popup_set_selected(cmn_popup_t *popup, uint32_t index) {
-  if (!is_valid_kind(popup, CMN_WIDGET_KIND_POPUP) || index >= popup->count) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(popup, CMN_WIDGET_KIND_POPUP);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (index >= popup->count) {
     return CMN_ERR_INVAL;
   }
   popup->selected = index;
@@ -1528,7 +1702,12 @@ cmn_error_e cmn_popup_set_selected(cmn_popup_t *popup, uint32_t index) {
  */
 cmn_error_e cmn_popup_get_selected(const cmn_popup_t *popup,
                                    uint32_t *out_index) {
-  if (!is_valid_kind(popup, CMN_WIDGET_KIND_POPUP) || out_index == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(popup, CMN_WIDGET_KIND_POPUP);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_index == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_index = popup->selected;
@@ -1544,8 +1723,12 @@ cmn_error_e cmn_popup_get_selected(const cmn_popup_t *popup,
  */
 cmn_error_e cmn_popup_get_item_text(const cmn_popup_t *popup, uint32_t index,
                                     const char **out_text) {
-  if (!is_valid_kind(popup, CMN_WIDGET_KIND_POPUP) || out_text == NULL ||
-      index >= popup->count) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(popup, CMN_WIDGET_KIND_POPUP);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_text == NULL || index >= popup->count) {
     return CMN_ERR_INVAL;
   }
   *out_text = popup->items[index];
@@ -1561,8 +1744,10 @@ cmn_error_e cmn_popup_get_item_text(const cmn_popup_t *popup, uint32_t index,
  */
 cmn_error_e cmn_popup_set_on_select(cmn_popup_t *popup, cmn_popup_select_fn cb,
                                     void *userdata) {
-  if (!is_valid_kind(popup, CMN_WIDGET_KIND_POPUP)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(popup, CMN_WIDGET_KIND_POPUP);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   popup->on_select = cb;
   popup->userdata = userdata;
@@ -1575,8 +1760,10 @@ cmn_error_e cmn_popup_set_on_select(cmn_popup_t *popup, cmn_popup_select_fn cb,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_popup_trigger_select(cmn_popup_t *popup) {
-  if (!is_valid_kind(popup, CMN_WIDGET_KIND_POPUP)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(popup, CMN_WIDGET_KIND_POPUP);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   if (popup->on_select != NULL) {
     return popup->on_select(popup->userdata);
@@ -1631,7 +1818,12 @@ cmn_error_e cmn_combo_create(cmn_combo_t **out_combo) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_combo_set_text(cmn_combo_t *combo, const char *text) {
-  if (!is_valid_kind(combo, CMN_WIDGET_KIND_COMBO) || text == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(combo, CMN_WIDGET_KIND_COMBO);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (text == NULL) {
     return CMN_ERR_INVAL;
   }
   return sync_after_op(cmn_strcpy_s(combo->text, sizeof(combo->text), text),
@@ -1646,7 +1838,12 @@ cmn_error_e cmn_combo_set_text(cmn_combo_t *combo, const char *text) {
  */
 cmn_error_e cmn_combo_get_text(const cmn_combo_t *combo,
                                const char **out_text) {
-  if (!is_valid_kind(combo, CMN_WIDGET_KIND_COMBO) || out_text == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(combo, CMN_WIDGET_KIND_COMBO);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_text == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_text = combo->text;
@@ -1662,7 +1859,11 @@ cmn_error_e cmn_combo_get_text(const cmn_combo_t *combo,
 cmn_error_e cmn_combo_add_item(cmn_combo_t *combo, const char *text) {
   uint32_t slot;
   cmn_error_e rc;
-  if (!is_valid_kind(combo, CMN_WIDGET_KIND_COMBO) || text == NULL) {
+  rc = validate_widget_kind(combo, CMN_WIDGET_KIND_COMBO);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (text == NULL) {
     return CMN_ERR_INVAL;
   }
   if (combo->count >= CMN_WIDGET_MAX_ITEMS) {
@@ -1683,8 +1884,10 @@ cmn_error_e cmn_combo_add_item(cmn_combo_t *combo, const char *text) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_combo_clear(cmn_combo_t *combo) {
-  if (!is_valid_kind(combo, CMN_WIDGET_KIND_COMBO)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(combo, CMN_WIDGET_KIND_COMBO);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   combo->count = 0;
   combo->selected = 0;
@@ -1698,7 +1901,12 @@ cmn_error_e cmn_combo_clear(cmn_combo_t *combo) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_combo_get_count(const cmn_combo_t *combo, uint32_t *out_count) {
-  if (!is_valid_kind(combo, CMN_WIDGET_KIND_COMBO) || out_count == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(combo, CMN_WIDGET_KIND_COMBO);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_count == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_count = combo->count;
@@ -1712,7 +1920,12 @@ cmn_error_e cmn_combo_get_count(const cmn_combo_t *combo, uint32_t *out_count) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_combo_set_selected(cmn_combo_t *combo, uint32_t index) {
-  if (!is_valid_kind(combo, CMN_WIDGET_KIND_COMBO) || index >= combo->count) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(combo, CMN_WIDGET_KIND_COMBO);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (index >= combo->count) {
     return CMN_ERR_INVAL;
   }
   combo->selected = index;
@@ -1729,7 +1942,12 @@ cmn_error_e cmn_combo_set_selected(cmn_combo_t *combo, uint32_t index) {
  */
 cmn_error_e cmn_combo_get_selected(const cmn_combo_t *combo,
                                    uint32_t *out_index) {
-  if (!is_valid_kind(combo, CMN_WIDGET_KIND_COMBO) || out_index == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(combo, CMN_WIDGET_KIND_COMBO);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_index == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_index = combo->selected;
@@ -1745,8 +1963,10 @@ cmn_error_e cmn_combo_get_selected(const cmn_combo_t *combo,
  */
 cmn_error_e cmn_combo_set_on_change(cmn_combo_t *combo, cmn_combo_change_fn cb,
                                     void *userdata) {
-  if (!is_valid_kind(combo, CMN_WIDGET_KIND_COMBO)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(combo, CMN_WIDGET_KIND_COMBO);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   combo->on_change = cb;
   combo->userdata = userdata;
@@ -1759,8 +1979,10 @@ cmn_error_e cmn_combo_set_on_change(cmn_combo_t *combo, cmn_combo_change_fn cb,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_combo_trigger_change(cmn_combo_t *combo) {
-  if (!is_valid_kind(combo, CMN_WIDGET_KIND_COMBO)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(combo, CMN_WIDGET_KIND_COMBO);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   if (combo->on_change != NULL) {
     return combo->on_change(combo->userdata);
@@ -1817,7 +2039,11 @@ cmn_error_e cmn_listbox_create(cmn_listbox_t **out_listbox) {
 cmn_error_e cmn_listbox_add_item(cmn_listbox_t *listbox, const char *text) {
   uint32_t slot;
   cmn_error_e rc;
-  if (!is_valid_kind(listbox, CMN_WIDGET_KIND_LISTBOX) || text == NULL) {
+  rc = validate_widget_kind(listbox, CMN_WIDGET_KIND_LISTBOX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (text == NULL) {
     return CMN_ERR_INVAL;
   }
   if (listbox->count >= CMN_WIDGET_MAX_ITEMS) {
@@ -1840,13 +2066,24 @@ cmn_error_e cmn_listbox_add_item(cmn_listbox_t *listbox, const char *text) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_listbox_remove_item(cmn_listbox_t *listbox, uint32_t index) {
+  cmn_error_e rc;
   uint32_t i;
-  if (!is_valid_kind(listbox, CMN_WIDGET_KIND_LISTBOX) ||
-      index >= listbox->count) {
+  rc = validate_widget_kind(listbox, CMN_WIDGET_KIND_LISTBOX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (index >= listbox->count) {
     return CMN_ERR_INVAL;
   }
   for (i = index; i + 1 < listbox->count; ++i) {
+#if defined(_MSC_VER) && (_MSC_VER >= 1400)
+    if (memcpy_s(listbox->items[i], sizeof(listbox->items[i]),
+                 listbox->items[i + 1], sizeof(listbox->items[i])) != 0) {
+      return CMN_ERR_IO;
+    }
+#else
     memcpy(listbox->items[i], listbox->items[i + 1], sizeof(listbox->items[i]));
+#endif
     listbox->checked[i] = listbox->checked[i + 1];
   }
   listbox->count--;
@@ -1862,8 +2099,10 @@ cmn_error_e cmn_listbox_remove_item(cmn_listbox_t *listbox, uint32_t index) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_listbox_clear(cmn_listbox_t *listbox) {
-  if (!is_valid_kind(listbox, CMN_WIDGET_KIND_LISTBOX)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(listbox, CMN_WIDGET_KIND_LISTBOX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   listbox->count = 0;
   listbox->selected = 0;
@@ -1878,7 +2117,12 @@ cmn_error_e cmn_listbox_clear(cmn_listbox_t *listbox) {
  */
 cmn_error_e cmn_listbox_get_count(const cmn_listbox_t *listbox,
                                   uint32_t *out_count) {
-  if (!is_valid_kind(listbox, CMN_WIDGET_KIND_LISTBOX) || out_count == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(listbox, CMN_WIDGET_KIND_LISTBOX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_count == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_count = listbox->count;
@@ -1894,8 +2138,12 @@ cmn_error_e cmn_listbox_get_count(const cmn_listbox_t *listbox,
  */
 cmn_error_e cmn_listbox_get_item_text(const cmn_listbox_t *listbox,
                                       uint32_t index, const char **out_text) {
-  if (!is_valid_kind(listbox, CMN_WIDGET_KIND_LISTBOX) || out_text == NULL ||
-      index >= listbox->count) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(listbox, CMN_WIDGET_KIND_LISTBOX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_text == NULL || index >= listbox->count) {
     return CMN_ERR_INVAL;
   }
   *out_text = listbox->items[index];
@@ -1909,8 +2157,12 @@ cmn_error_e cmn_listbox_get_item_text(const cmn_listbox_t *listbox,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_listbox_set_selected(cmn_listbox_t *listbox, uint32_t index) {
-  if (!is_valid_kind(listbox, CMN_WIDGET_KIND_LISTBOX) ||
-      index >= listbox->count) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(listbox, CMN_WIDGET_KIND_LISTBOX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (index >= listbox->count) {
     return CMN_ERR_INVAL;
   }
   listbox->selected = index;
@@ -1925,7 +2177,12 @@ cmn_error_e cmn_listbox_set_selected(cmn_listbox_t *listbox, uint32_t index) {
  */
 cmn_error_e cmn_listbox_get_selected(const cmn_listbox_t *listbox,
                                      uint32_t *out_index) {
-  if (!is_valid_kind(listbox, CMN_WIDGET_KIND_LISTBOX) || out_index == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(listbox, CMN_WIDGET_KIND_LISTBOX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_index == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_index = listbox->selected;
@@ -1940,8 +2197,12 @@ cmn_error_e cmn_listbox_get_selected(const cmn_listbox_t *listbox,
  */
 cmn_error_e cmn_listbox_set_checkable(cmn_listbox_t *listbox,
                                       cmn_bool_t checkable) {
-  if (!is_valid_kind(listbox, CMN_WIDGET_KIND_LISTBOX) ||
-      (checkable != CMN_FALSE && checkable != CMN_TRUE)) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(listbox, CMN_WIDGET_KIND_LISTBOX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if ((checkable != CMN_FALSE && checkable != CMN_TRUE)) {
     return CMN_ERR_INVAL;
   }
   listbox->checkable = checkable;
@@ -1956,8 +2217,12 @@ cmn_error_e cmn_listbox_set_checkable(cmn_listbox_t *listbox,
  */
 cmn_error_e cmn_listbox_get_checkable(const cmn_listbox_t *listbox,
                                       cmn_bool_t *out_checkable) {
-  if (!is_valid_kind(listbox, CMN_WIDGET_KIND_LISTBOX) ||
-      out_checkable == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(listbox, CMN_WIDGET_KIND_LISTBOX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_checkable == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_checkable = listbox->checkable;
@@ -1973,8 +2238,12 @@ cmn_error_e cmn_listbox_get_checkable(const cmn_listbox_t *listbox,
  */
 cmn_error_e cmn_listbox_set_checked(cmn_listbox_t *listbox, uint32_t index,
                                     cmn_bool_t checked) {
-  if (!is_valid_kind(listbox, CMN_WIDGET_KIND_LISTBOX) ||
-      index >= listbox->count ||
+  cmn_error_e rc;
+  rc = validate_widget_kind(listbox, CMN_WIDGET_KIND_LISTBOX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (index >= listbox->count ||
       (checked != CMN_FALSE && checked != CMN_TRUE)) {
     return CMN_ERR_INVAL;
   }
@@ -1991,8 +2260,12 @@ cmn_error_e cmn_listbox_set_checked(cmn_listbox_t *listbox, uint32_t index,
  */
 cmn_error_e cmn_listbox_get_checked(const cmn_listbox_t *listbox,
                                     uint32_t index, cmn_bool_t *out_checked) {
-  if (!is_valid_kind(listbox, CMN_WIDGET_KIND_LISTBOX) || out_checked == NULL ||
-      index >= listbox->count) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(listbox, CMN_WIDGET_KIND_LISTBOX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_checked == NULL || index >= listbox->count) {
     return CMN_ERR_INVAL;
   }
   *out_checked = listbox->checked[index];
@@ -2009,8 +2282,10 @@ cmn_error_e cmn_listbox_get_checked(const cmn_listbox_t *listbox,
 cmn_error_e cmn_listbox_set_on_select(cmn_listbox_t *listbox,
                                       cmn_listbox_select_fn cb,
                                       void *userdata) {
-  if (!is_valid_kind(listbox, CMN_WIDGET_KIND_LISTBOX)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(listbox, CMN_WIDGET_KIND_LISTBOX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   listbox->on_select = cb;
   listbox->userdata = userdata;
@@ -2023,8 +2298,10 @@ cmn_error_e cmn_listbox_set_on_select(cmn_listbox_t *listbox,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_listbox_trigger_select(cmn_listbox_t *listbox) {
-  if (!is_valid_kind(listbox, CMN_WIDGET_KIND_LISTBOX)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(listbox, CMN_WIDGET_KIND_LISTBOX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   if (listbox->on_select != NULL) {
     return listbox->on_select(listbox->userdata);
@@ -2082,7 +2359,12 @@ cmn_error_e cmn_imageview_create(cmn_imageview_t **out_imageview) {
  */
 cmn_error_e cmn_imageview_set_image_path(cmn_imageview_t *imageview,
                                          const char *path) {
-  if (!is_valid_kind(imageview, CMN_WIDGET_KIND_IMAGEVIEW) || path == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(imageview, CMN_WIDGET_KIND_IMAGEVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (path == NULL) {
     return CMN_ERR_INVAL;
   }
   return sync_after_op(
@@ -2098,8 +2380,12 @@ cmn_error_e cmn_imageview_set_image_path(cmn_imageview_t *imageview,
  */
 cmn_error_e cmn_imageview_get_image_path(const cmn_imageview_t *imageview,
                                          const char **out_path) {
-  if (!is_valid_kind(imageview, CMN_WIDGET_KIND_IMAGEVIEW) ||
-      out_path == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(imageview, CMN_WIDGET_KIND_IMAGEVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_path == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_path = imageview->image_path;
@@ -2115,8 +2401,12 @@ cmn_error_e cmn_imageview_get_image_path(const cmn_imageview_t *imageview,
  */
 cmn_error_e cmn_imageview_set_scale(cmn_imageview_t *imageview,
                                     cmn_scale_mode_e scale) {
-  if (!is_valid_kind(imageview, CMN_WIDGET_KIND_IMAGEVIEW) ||
-      (unsigned int)scale > (unsigned int)CMN_SCALE_FIT) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(imageview, CMN_WIDGET_KIND_IMAGEVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if ((unsigned int)scale > (unsigned int)CMN_SCALE_FIT) {
     return CMN_ERR_INVAL;
   }
   imageview->scale = scale;
@@ -2131,8 +2421,12 @@ cmn_error_e cmn_imageview_set_scale(cmn_imageview_t *imageview,
  */
 cmn_error_e cmn_imageview_get_scale(const cmn_imageview_t *imageview,
                                     cmn_scale_mode_e *out_scale) {
-  if (!is_valid_kind(imageview, CMN_WIDGET_KIND_IMAGEVIEW) ||
-      out_scale == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(imageview, CMN_WIDGET_KIND_IMAGEVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_scale == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_scale = imageview->scale;
@@ -2149,8 +2443,10 @@ cmn_error_e cmn_imageview_get_scale(const cmn_imageview_t *imageview,
 cmn_error_e cmn_imageview_set_on_click(cmn_imageview_t *imageview,
                                        cmn_imageview_click_fn cb,
                                        void *userdata) {
-  if (!is_valid_kind(imageview, CMN_WIDGET_KIND_IMAGEVIEW)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(imageview, CMN_WIDGET_KIND_IMAGEVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   imageview->on_click = cb;
   imageview->userdata = userdata;
@@ -2163,8 +2459,10 @@ cmn_error_e cmn_imageview_set_on_click(cmn_imageview_t *imageview,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_imageview_trigger_click(cmn_imageview_t *imageview) {
-  if (!is_valid_kind(imageview, CMN_WIDGET_KIND_IMAGEVIEW)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(imageview, CMN_WIDGET_KIND_IMAGEVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   if (imageview->on_click != NULL) {
     return imageview->on_click(imageview->userdata);
@@ -2226,8 +2524,11 @@ cmn_error_e cmn_tableview_add_column(cmn_tableview_t *tableview,
                                      const char *title, int width) {
   uint32_t slot;
   cmn_error_e rc;
-  if (!is_valid_kind(tableview, CMN_WIDGET_KIND_TABLEVIEW) || title == NULL ||
-      width <= 0) {
+  rc = validate_widget_kind(tableview, CMN_WIDGET_KIND_TABLEVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (title == NULL || width <= 0) {
     return CMN_ERR_INVAL;
   }
   if (tableview->col_count >= CMN_TABLEVIEW_MAX_COLS) {
@@ -2254,8 +2555,12 @@ cmn_error_e cmn_tableview_add_column(cmn_tableview_t *tableview,
  */
 cmn_error_e cmn_tableview_get_column_count(const cmn_tableview_t *tableview,
                                            uint32_t *out_cols) {
-  if (!is_valid_kind(tableview, CMN_WIDGET_KIND_TABLEVIEW) ||
-      out_cols == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(tableview, CMN_WIDGET_KIND_TABLEVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_cols == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_cols = tableview->col_count;
@@ -2272,8 +2577,12 @@ cmn_error_e cmn_tableview_get_column_count(const cmn_tableview_t *tableview,
 cmn_error_e cmn_tableview_get_column_title(const cmn_tableview_t *tableview,
                                            uint32_t col,
                                            const char **out_title) {
-  if (!is_valid_kind(tableview, CMN_WIDGET_KIND_TABLEVIEW) ||
-      out_title == NULL || col >= tableview->col_count) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(tableview, CMN_WIDGET_KIND_TABLEVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_title == NULL || col >= tableview->col_count) {
     return CMN_ERR_INVAL;
   }
   *out_title = tableview->col_titles[col];
@@ -2288,8 +2597,12 @@ cmn_error_e cmn_tableview_get_column_title(const cmn_tableview_t *tableview,
  */
 cmn_error_e cmn_tableview_set_row_count(cmn_tableview_t *tableview,
                                         uint32_t rows) {
-  if (!is_valid_kind(tableview, CMN_WIDGET_KIND_TABLEVIEW) ||
-      rows > CMN_TABLEVIEW_MAX_ROWS) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(tableview, CMN_WIDGET_KIND_TABLEVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (rows > CMN_TABLEVIEW_MAX_ROWS) {
     return CMN_ERR_INVAL;
   }
   tableview->row_count = rows;
@@ -2304,8 +2617,12 @@ cmn_error_e cmn_tableview_set_row_count(cmn_tableview_t *tableview,
  */
 cmn_error_e cmn_tableview_get_row_count(const cmn_tableview_t *tableview,
                                         uint32_t *out_rows) {
-  if (!is_valid_kind(tableview, CMN_WIDGET_KIND_TABLEVIEW) ||
-      out_rows == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(tableview, CMN_WIDGET_KIND_TABLEVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_rows == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_rows = tableview->row_count;
@@ -2323,8 +2640,13 @@ cmn_error_e cmn_tableview_get_row_count(const cmn_tableview_t *tableview,
 cmn_error_e cmn_tableview_set_cell_text(cmn_tableview_t *tableview,
                                         uint32_t row, uint32_t col,
                                         const char *text) {
-  if (!is_valid_kind(tableview, CMN_WIDGET_KIND_TABLEVIEW) || text == NULL ||
-      row >= tableview->row_count || col >= tableview->col_count) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(tableview, CMN_WIDGET_KIND_TABLEVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (text == NULL || row >= tableview->row_count ||
+      col >= tableview->col_count) {
     return CMN_ERR_INVAL;
   }
   return sync_after_op(cmn_strcpy_s(tableview->cells[row][col],
@@ -2345,8 +2667,11 @@ cmn_error_e cmn_tableview_get_cell_text(const cmn_tableview_t *tableview,
                                         const char **out_text) {
   cmn_error_e rc;
   cmn_tableview_t *mut_tv;
-  if (!is_valid_kind(tableview, CMN_WIDGET_KIND_TABLEVIEW) ||
-      out_text == NULL || row >= tableview->row_count ||
+  rc = validate_widget_kind(tableview, CMN_WIDGET_KIND_TABLEVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_text == NULL || row >= tableview->row_count ||
       col >= tableview->col_count) {
     return CMN_ERR_INVAL;
   }
@@ -2371,8 +2696,12 @@ cmn_error_e cmn_tableview_get_cell_text(const cmn_tableview_t *tableview,
  */
 cmn_error_e cmn_tableview_set_selected_row(cmn_tableview_t *tableview,
                                            uint32_t row) {
-  if (!is_valid_kind(tableview, CMN_WIDGET_KIND_TABLEVIEW) ||
-      row >= tableview->row_count) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(tableview, CMN_WIDGET_KIND_TABLEVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (row >= tableview->row_count) {
     return CMN_ERR_INVAL;
   }
   tableview->selected_row = row;
@@ -2387,7 +2716,12 @@ cmn_error_e cmn_tableview_set_selected_row(cmn_tableview_t *tableview,
  */
 cmn_error_e cmn_tableview_get_selected_row(const cmn_tableview_t *tableview,
                                            uint32_t *out_row) {
-  if (!is_valid_kind(tableview, CMN_WIDGET_KIND_TABLEVIEW) || out_row == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(tableview, CMN_WIDGET_KIND_TABLEVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_row == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_row = tableview->selected_row;
@@ -2404,8 +2738,10 @@ cmn_error_e cmn_tableview_get_selected_row(const cmn_tableview_t *tableview,
 cmn_error_e cmn_tableview_set_on_select(cmn_tableview_t *tableview,
                                         cmn_tableview_select_fn cb,
                                         void *userdata) {
-  if (!is_valid_kind(tableview, CMN_WIDGET_KIND_TABLEVIEW)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(tableview, CMN_WIDGET_KIND_TABLEVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   tableview->on_select = cb;
   tableview->userdata = userdata;
@@ -2418,8 +2754,10 @@ cmn_error_e cmn_tableview_set_on_select(cmn_tableview_t *tableview,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_tableview_trigger_select(cmn_tableview_t *tableview) {
-  if (!is_valid_kind(tableview, CMN_WIDGET_KIND_TABLEVIEW)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(tableview, CMN_WIDGET_KIND_TABLEVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   if (tableview->on_select != NULL) {
     return tableview->on_select(tableview->userdata);
@@ -2499,7 +2837,12 @@ cmn_error_e cmn_view_create_scroll(cmn_view_t **out_view) {
  */
 cmn_error_e cmn_view_is_scrollable(const cmn_view_t *view,
                                    cmn_bool_t *out_scrollable) {
-  if (!is_valid_kind(view, CMN_WIDGET_KIND_VIEW) || out_scrollable == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(view, CMN_WIDGET_KIND_VIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_scrollable == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_scrollable = view->scrollable;
@@ -2514,7 +2857,12 @@ cmn_error_e cmn_view_is_scrollable(const cmn_view_t *view,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_view_set_content_size(cmn_view_t *view, int width, int height) {
-  if (!is_valid_kind(view, CMN_WIDGET_KIND_VIEW) || width <= 0 || height <= 0) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(view, CMN_WIDGET_KIND_VIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (width <= 0 || height <= 0) {
     return CMN_ERR_INVAL;
   }
   view->content_width = width;
@@ -2531,8 +2879,12 @@ cmn_error_e cmn_view_set_content_size(cmn_view_t *view, int width, int height) {
  */
 cmn_error_e cmn_view_get_content_size(const cmn_view_t *view, int *out_width,
                                       int *out_height) {
-  if (!is_valid_kind(view, CMN_WIDGET_KIND_VIEW) || out_width == NULL ||
-      out_height == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(view, CMN_WIDGET_KIND_VIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_width == NULL || out_height == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_width = view->content_width;
@@ -2549,8 +2901,10 @@ cmn_error_e cmn_view_get_content_size(const cmn_view_t *view, int *out_width,
  */
 cmn_error_e cmn_view_set_on_draw(cmn_view_t *view, cmn_view_event_fn cb,
                                  void *userdata) {
-  if (!is_valid_kind(view, CMN_WIDGET_KIND_VIEW)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(view, CMN_WIDGET_KIND_VIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   view->on_draw = cb;
   view->draw_userdata = userdata;
@@ -2563,8 +2917,10 @@ cmn_error_e cmn_view_set_on_draw(cmn_view_t *view, cmn_view_event_fn cb,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_view_invalidate(cmn_view_t *view) {
-  if (!is_valid_kind(view, CMN_WIDGET_KIND_VIEW)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(view, CMN_WIDGET_KIND_VIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   if (view->on_draw != NULL) {
     return fire_cb_after_sync(cmn_backend_widget_sync(&view->base),
@@ -2582,8 +2938,10 @@ cmn_error_e cmn_view_invalidate(cmn_view_t *view) {
  */
 cmn_error_e cmn_view_set_on_click(cmn_view_t *view, cmn_view_event_fn cb,
                                   void *userdata) {
-  if (!is_valid_kind(view, CMN_WIDGET_KIND_VIEW)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(view, CMN_WIDGET_KIND_VIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   view->on_click = cb;
   view->click_userdata = userdata;
@@ -2596,8 +2954,10 @@ cmn_error_e cmn_view_set_on_click(cmn_view_t *view, cmn_view_event_fn cb,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_view_trigger_click(cmn_view_t *view) {
-  if (!is_valid_kind(view, CMN_WIDGET_KIND_VIEW)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(view, CMN_WIDGET_KIND_VIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   if (view->on_click != NULL) {
     return view->on_click(view->click_userdata);
@@ -2654,15 +3014,28 @@ cmn_error_e cmn_webview_create(cmn_webview_t **out_webview) {
 cmn_error_e cmn_webview_navigate(cmn_webview_t *webview, const char *url) {
   char next_url[512];
   cmn_error_e rc;
-  if (!is_valid_kind(webview, CMN_WIDGET_KIND_WEBVIEW) || url == NULL) {
+  rc = validate_widget_kind(webview, CMN_WIDGET_KIND_WEBVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (url == NULL) {
     return CMN_ERR_INVAL;
   }
   rc = cmn_strcpy_s(next_url, sizeof(next_url), url);
   if (rc != CMN_SUCCESS) {
     return rc;
   }
+#if defined(_MSC_VER) && (_MSC_VER >= 1400)
+  if (memcpy_s(webview->prev_url, sizeof(webview->prev_url), webview->url,
+               sizeof(webview->prev_url)) != 0 ||
+      memcpy_s(webview->url, sizeof(webview->url), next_url,
+               sizeof(webview->url)) != 0) {
+    return CMN_ERR_IO;
+  }
+#else
   memcpy(webview->prev_url, webview->url, sizeof(webview->prev_url));
   memcpy(webview->url, next_url, sizeof(webview->url));
+#endif
   return cmn_backend_widget_sync(&webview->base);
 }
 
@@ -2674,7 +3047,12 @@ cmn_error_e cmn_webview_navigate(cmn_webview_t *webview, const char *url) {
  */
 cmn_error_e cmn_webview_get_url(const cmn_webview_t *webview,
                                 const char **out_url) {
-  if (!is_valid_kind(webview, CMN_WIDGET_KIND_WEBVIEW) || out_url == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(webview, CMN_WIDGET_KIND_WEBVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_url == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_url = webview->url;
@@ -2688,7 +3066,12 @@ cmn_error_e cmn_webview_get_url(const cmn_webview_t *webview,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_webview_load_html(cmn_webview_t *webview, const char *html) {
-  if (!is_valid_kind(webview, CMN_WIDGET_KIND_WEBVIEW) || html == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(webview, CMN_WIDGET_KIND_WEBVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (html == NULL) {
     return CMN_ERR_INVAL;
   }
   return sync_after_op(cmn_strcpy_s(webview->html, sizeof(webview->html), html),
@@ -2703,7 +3086,12 @@ cmn_error_e cmn_webview_load_html(cmn_webview_t *webview, const char *html) {
  */
 cmn_error_e cmn_webview_get_html(const cmn_webview_t *webview,
                                  const char **out_html) {
-  if (!is_valid_kind(webview, CMN_WIDGET_KIND_WEBVIEW) || out_html == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(webview, CMN_WIDGET_KIND_WEBVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_html == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_html = webview->html;
@@ -2716,12 +3104,23 @@ cmn_error_e cmn_webview_get_html(const cmn_webview_t *webview,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_webview_go_back(cmn_webview_t *webview) {
-  if (!is_valid_kind(webview, CMN_WIDGET_KIND_WEBVIEW)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(webview, CMN_WIDGET_KIND_WEBVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   if (webview->prev_url[0] != '\0') {
+#if defined(_MSC_VER) && (_MSC_VER >= 1400)
+    if (memcpy_s(webview->next_url, sizeof(webview->next_url), webview->url,
+                 sizeof(webview->next_url)) != 0 ||
+        memcpy_s(webview->url, sizeof(webview->url), webview->prev_url,
+                 sizeof(webview->url)) != 0) {
+      return CMN_ERR_IO;
+    }
+#else
     memcpy(webview->next_url, webview->url, sizeof(webview->next_url));
     memcpy(webview->url, webview->prev_url, sizeof(webview->url));
+#endif
   }
   return cmn_backend_widget_sync(&webview->base);
 }
@@ -2732,12 +3131,23 @@ cmn_error_e cmn_webview_go_back(cmn_webview_t *webview) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_webview_go_forward(cmn_webview_t *webview) {
-  if (!is_valid_kind(webview, CMN_WIDGET_KIND_WEBVIEW)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(webview, CMN_WIDGET_KIND_WEBVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   if (webview->next_url[0] != '\0') {
+#if defined(_MSC_VER) && (_MSC_VER >= 1400)
+    if (memcpy_s(webview->prev_url, sizeof(webview->prev_url), webview->url,
+                 sizeof(webview->prev_url)) != 0 ||
+        memcpy_s(webview->url, sizeof(webview->url), webview->next_url,
+                 sizeof(webview->url)) != 0) {
+      return CMN_ERR_IO;
+    }
+#else
     memcpy(webview->prev_url, webview->url, sizeof(webview->prev_url));
     memcpy(webview->url, webview->next_url, sizeof(webview->url));
+#endif
   }
   return cmn_backend_widget_sync(&webview->base);
 }
@@ -2806,7 +3216,12 @@ cmn_error_e cmn_panel_create_scroll(cmn_panel_t **out_panel) {
  */
 cmn_error_e cmn_panel_is_scrollable(const cmn_panel_t *panel,
                                     cmn_bool_t *out_scrollable) {
-  if (!is_valid_kind(panel, CMN_WIDGET_KIND_PANEL) || out_scrollable == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(panel, CMN_WIDGET_KIND_PANEL);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_scrollable == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_scrollable = panel->scrollable;
@@ -2875,7 +3290,11 @@ cmn_error_e cmn_tabs_add_tab(cmn_tabs_t *tabs, const char *title,
                              void *content) {
   uint32_t slot;
   cmn_error_e rc;
-  if (!is_valid_kind(tabs, CMN_WIDGET_KIND_TABS) || title == NULL) {
+  rc = validate_widget_kind(tabs, CMN_WIDGET_KIND_TABS);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (title == NULL) {
     return CMN_ERR_INVAL;
   }
   if (tabs->count >= CMN_WIDGET_MAX_ITEMS) {
@@ -2898,7 +3317,12 @@ cmn_error_e cmn_tabs_add_tab(cmn_tabs_t *tabs, const char *title,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_tabs_get_count(const cmn_tabs_t *tabs, uint32_t *out_count) {
-  if (!is_valid_kind(tabs, CMN_WIDGET_KIND_TABS) || out_count == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(tabs, CMN_WIDGET_KIND_TABS);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_count == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_count = tabs->count;
@@ -2914,8 +3338,12 @@ cmn_error_e cmn_tabs_get_count(const cmn_tabs_t *tabs, uint32_t *out_count) {
  */
 cmn_error_e cmn_tabs_get_tab_title(const cmn_tabs_t *tabs, uint32_t index,
                                    const char **out_title) {
-  if (!is_valid_kind(tabs, CMN_WIDGET_KIND_TABS) || out_title == NULL ||
-      index >= tabs->count) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(tabs, CMN_WIDGET_KIND_TABS);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_title == NULL || index >= tabs->count) {
     return CMN_ERR_INVAL;
   }
   *out_title = tabs->titles[index];
@@ -2931,8 +3359,12 @@ cmn_error_e cmn_tabs_get_tab_title(const cmn_tabs_t *tabs, uint32_t index,
  */
 cmn_error_e cmn_tabs_get_tab_content(const cmn_tabs_t *tabs, uint32_t index,
                                      void **out_content) {
-  if (!is_valid_kind(tabs, CMN_WIDGET_KIND_TABS) || out_content == NULL ||
-      index >= tabs->count) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(tabs, CMN_WIDGET_KIND_TABS);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_content == NULL || index >= tabs->count) {
     return CMN_ERR_INVAL;
   }
   *out_content = tabs->contents[index];
@@ -2946,7 +3378,12 @@ cmn_error_e cmn_tabs_get_tab_content(const cmn_tabs_t *tabs, uint32_t index,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_tabs_set_selected(cmn_tabs_t *tabs, uint32_t index) {
-  if (!is_valid_kind(tabs, CMN_WIDGET_KIND_TABS) || index >= tabs->count) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(tabs, CMN_WIDGET_KIND_TABS);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (index >= tabs->count) {
     return CMN_ERR_INVAL;
   }
   tabs->selected = index;
@@ -2960,7 +3397,12 @@ cmn_error_e cmn_tabs_set_selected(cmn_tabs_t *tabs, uint32_t index) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_tabs_get_selected(const cmn_tabs_t *tabs, uint32_t *out_index) {
-  if (!is_valid_kind(tabs, CMN_WIDGET_KIND_TABS) || out_index == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(tabs, CMN_WIDGET_KIND_TABS);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_index == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_index = tabs->selected;
@@ -2976,8 +3418,10 @@ cmn_error_e cmn_tabs_get_selected(const cmn_tabs_t *tabs, uint32_t *out_index) {
  */
 cmn_error_e cmn_tabs_set_on_select(cmn_tabs_t *tabs, cmn_tabs_select_fn cb,
                                    void *userdata) {
-  if (!is_valid_kind(tabs, CMN_WIDGET_KIND_TABS)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(tabs, CMN_WIDGET_KIND_TABS);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   tabs->on_select = cb;
   tabs->userdata = userdata;
@@ -2990,8 +3434,10 @@ cmn_error_e cmn_tabs_set_on_select(cmn_tabs_t *tabs, cmn_tabs_select_fn cb,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_tabs_trigger_select(cmn_tabs_t *tabs) {
-  if (!is_valid_kind(tabs, CMN_WIDGET_KIND_TABS)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(tabs, CMN_WIDGET_KIND_TABS);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   if (tabs->on_select != NULL) {
     return tabs->on_select(tabs->userdata);
@@ -3070,8 +3516,12 @@ cmn_error_e cmn_splitview_create_vertical(cmn_splitview_t **out_splitview) {
  */
 cmn_error_e cmn_splitview_is_vertical(const cmn_splitview_t *splitview,
                                       cmn_bool_t *out_vertical) {
-  if (!is_valid_kind(splitview, CMN_WIDGET_KIND_SPLITVIEW) ||
-      out_vertical == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(splitview, CMN_WIDGET_KIND_SPLITVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_vertical == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_vertical = splitview->vertical;
@@ -3087,9 +3537,18 @@ cmn_error_e cmn_splitview_is_vertical(const cmn_splitview_t *splitview,
  */
 cmn_error_e cmn_splitview_set_children(cmn_splitview_t *splitview, void *child0,
                                        void *child1) {
-  if (!is_valid_kind(splitview, CMN_WIDGET_KIND_SPLITVIEW) ||
-      !is_any_widget(child0) || !is_any_widget(child1)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(splitview, CMN_WIDGET_KIND_SPLITVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  rc = validate_any_widget(child0);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  rc = validate_any_widget(child1);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   splitview->child0 = child0;
   splitview->child1 = child1;
@@ -3105,8 +3564,12 @@ cmn_error_e cmn_splitview_set_children(cmn_splitview_t *splitview, void *child0,
  */
 cmn_error_e cmn_splitview_get_children(const cmn_splitview_t *splitview,
                                        void **out_child0, void **out_child1) {
-  if (!is_valid_kind(splitview, CMN_WIDGET_KIND_SPLITVIEW) ||
-      out_child0 == NULL || out_child1 == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(splitview, CMN_WIDGET_KIND_SPLITVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_child0 == NULL || out_child1 == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_child0 = splitview->child0;
@@ -3121,8 +3584,12 @@ cmn_error_e cmn_splitview_get_children(const cmn_splitview_t *splitview,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_splitview_set_pos(cmn_splitview_t *splitview, double pos) {
-  if (!is_valid_kind(splitview, CMN_WIDGET_KIND_SPLITVIEW) || pos < 0.0 ||
-      pos > 1.0) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(splitview, CMN_WIDGET_KIND_SPLITVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (pos < 0.0 || pos > 1.0) {
     return CMN_ERR_INVAL;
   }
   splitview->pos = pos;
@@ -3137,7 +3604,12 @@ cmn_error_e cmn_splitview_set_pos(cmn_splitview_t *splitview, double pos) {
  */
 cmn_error_e cmn_splitview_get_pos(const cmn_splitview_t *splitview,
                                   double *out_pos) {
-  if (!is_valid_kind(splitview, CMN_WIDGET_KIND_SPLITVIEW) || out_pos == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(splitview, CMN_WIDGET_KIND_SPLITVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_pos == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_pos = splitview->pos;
@@ -3153,8 +3625,12 @@ cmn_error_e cmn_splitview_get_pos(const cmn_splitview_t *splitview,
  */
 cmn_error_e cmn_splitview_set_pane_visible(cmn_splitview_t *splitview,
                                            int pane_index, cmn_bool_t visible) {
-  if (!is_valid_kind(splitview, CMN_WIDGET_KIND_SPLITVIEW) ||
-      (unsigned int)pane_index > 1u ||
+  cmn_error_e rc;
+  rc = validate_widget_kind(splitview, CMN_WIDGET_KIND_SPLITVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if ((unsigned int)pane_index > 1u ||
       (visible != CMN_FALSE && visible != CMN_TRUE)) {
     return CMN_ERR_INVAL;
   }
@@ -3172,8 +3648,12 @@ cmn_error_e cmn_splitview_set_pane_visible(cmn_splitview_t *splitview,
 cmn_error_e cmn_splitview_get_pane_visible(const cmn_splitview_t *splitview,
                                            int pane_index,
                                            cmn_bool_t *out_visible) {
-  if (!is_valid_kind(splitview, CMN_WIDGET_KIND_SPLITVIEW) ||
-      (unsigned int)pane_index > 1u || out_visible == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(splitview, CMN_WIDGET_KIND_SPLITVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if ((unsigned int)pane_index > 1u || out_visible == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_visible = splitview->pane_visible[pane_index];
@@ -3237,8 +3717,10 @@ cmn_error_e cmn_colorpicker_create(cmn_colorpicker_t **out_colorpicker) {
  */
 cmn_error_e cmn_colorpicker_set_color(cmn_colorpicker_t *colorpicker,
                                       uint32_t rgba) {
-  if (!is_valid_kind(colorpicker, CMN_WIDGET_KIND_COLORPICKER)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(colorpicker, CMN_WIDGET_KIND_COLORPICKER);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   colorpicker->rgba = rgba;
   return cmn_backend_widget_sync(&colorpicker->base);
@@ -3252,8 +3734,12 @@ cmn_error_e cmn_colorpicker_set_color(cmn_colorpicker_t *colorpicker,
  */
 cmn_error_e cmn_colorpicker_get_color(const cmn_colorpicker_t *colorpicker,
                                       uint32_t *out_rgba) {
-  if (!is_valid_kind(colorpicker, CMN_WIDGET_KIND_COLORPICKER) ||
-      out_rgba == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(colorpicker, CMN_WIDGET_KIND_COLORPICKER);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_rgba == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_rgba = colorpicker->rgba;
@@ -3266,8 +3752,10 @@ cmn_error_e cmn_colorpicker_get_color(const cmn_colorpicker_t *colorpicker,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_colorpicker_show_dialog(cmn_colorpicker_t *colorpicker) {
-  if (!is_valid_kind(colorpicker, CMN_WIDGET_KIND_COLORPICKER)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(colorpicker, CMN_WIDGET_KIND_COLORPICKER);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   return cmn_backend_widget_sync(&colorpicker->base);
 }
@@ -3282,8 +3770,10 @@ cmn_error_e cmn_colorpicker_show_dialog(cmn_colorpicker_t *colorpicker) {
 cmn_error_e cmn_colorpicker_set_on_change(cmn_colorpicker_t *colorpicker,
                                           cmn_colorpicker_change_fn cb,
                                           void *userdata) {
-  if (!is_valid_kind(colorpicker, CMN_WIDGET_KIND_COLORPICKER)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(colorpicker, CMN_WIDGET_KIND_COLORPICKER);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   colorpicker->on_change = cb;
   colorpicker->userdata = userdata;
@@ -3296,8 +3786,10 @@ cmn_error_e cmn_colorpicker_set_on_change(cmn_colorpicker_t *colorpicker,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_colorpicker_trigger_change(cmn_colorpicker_t *colorpicker) {
-  if (!is_valid_kind(colorpicker, CMN_WIDGET_KIND_COLORPICKER)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(colorpicker, CMN_WIDGET_KIND_COLORPICKER);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   if (colorpicker->on_change != NULL) {
     return colorpicker->on_change(colorpicker->userdata);
@@ -3325,9 +3817,16 @@ cmn_error_e cmn_colorpicker_destroy(cmn_colorpicker_t **colorpicker) {
  */
 cmn_error_e cmn_window_set_default_button(cmn_window_t *window,
                                           cmn_button_t *button) {
-  if (!is_valid_kind(window, CMN_WIDGET_KIND_WINDOW) ||
-      (button != NULL && !is_valid_kind(button, CMN_WIDGET_KIND_BUTTON))) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(window, CMN_WIDGET_KIND_WINDOW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (button != NULL) {
+    rc = validate_widget_kind(button, CMN_WIDGET_KIND_BUTTON);
+    if (rc != CMN_SUCCESS) {
+      return rc;
+    }
   }
   ((cmn_widget_header_t *)window)->default_button = button;
   return CMN_SUCCESS;
@@ -3341,7 +3840,12 @@ cmn_error_e cmn_window_set_default_button(cmn_window_t *window,
  */
 cmn_error_e cmn_window_get_default_button(const cmn_window_t *window,
                                           cmn_button_t **out_button) {
-  if (!is_valid_kind(window, CMN_WIDGET_KIND_WINDOW) || out_button == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(window, CMN_WIDGET_KIND_WINDOW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_button == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_button = ((const cmn_widget_header_t *)window)->default_button;
@@ -3355,8 +3859,12 @@ cmn_error_e cmn_window_get_default_button(const cmn_window_t *window,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_window_set_cursor(cmn_window_t *window, cmn_cursor_e cursor) {
-  if (!is_valid_kind(window, CMN_WIDGET_KIND_WINDOW) ||
-      (unsigned int)cursor > (unsigned int)CMN_CURSOR_SIZENS) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(window, CMN_WIDGET_KIND_WINDOW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if ((unsigned int)cursor > (unsigned int)CMN_CURSOR_SIZENS) {
     return CMN_ERR_INVAL;
   }
   ((cmn_widget_header_t *)window)->cursor = cursor;
@@ -3371,7 +3879,12 @@ cmn_error_e cmn_window_set_cursor(cmn_window_t *window, cmn_cursor_e cursor) {
  */
 cmn_error_e cmn_window_get_cursor(const cmn_window_t *window,
                                   cmn_cursor_e *out_cursor) {
-  if (!is_valid_kind(window, CMN_WIDGET_KIND_WINDOW) || out_cursor == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(window, CMN_WIDGET_KIND_WINDOW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_cursor == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_cursor = ((const cmn_widget_header_t *)window)->cursor;
@@ -3390,9 +3903,13 @@ cmn_error_e cmn_window_get_cursor(const cmn_window_t *window,
 cmn_error_e cmn_window_client_to_screen(const cmn_window_t *window,
                                         int client_x, int client_y,
                                         int *out_screen_x, int *out_screen_y) {
+  cmn_error_e rc;
   const cmn_widget_header_t *hdr;
-  if (!is_valid_kind(window, CMN_WIDGET_KIND_WINDOW) || out_screen_x == NULL ||
-      out_screen_y == NULL) {
+  rc = validate_widget_kind(window, CMN_WIDGET_KIND_WINDOW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_screen_x == NULL || out_screen_y == NULL) {
     return CMN_ERR_INVAL;
   }
   hdr = (const cmn_widget_header_t *)window;
@@ -3410,9 +3927,11 @@ cmn_error_e cmn_window_client_to_screen(const cmn_window_t *window,
  */
 cmn_error_e cmn_window_set_on_close(cmn_window_t *window,
                                     cmn_window_event_fn cb, void *userdata) {
+  cmn_error_e rc;
   cmn_widget_header_t *hdr;
-  if (!is_valid_kind(window, CMN_WIDGET_KIND_WINDOW)) {
-    return CMN_ERR_INVAL;
+  rc = validate_widget_kind(window, CMN_WIDGET_KIND_WINDOW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   hdr = (cmn_widget_header_t *)window;
   hdr->on_close = cb;
@@ -3426,9 +3945,11 @@ cmn_error_e cmn_window_set_on_close(cmn_window_t *window,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_window_trigger_close(cmn_window_t *window) {
+  cmn_error_e rc;
   cmn_widget_header_t *hdr;
-  if (!is_valid_kind(window, CMN_WIDGET_KIND_WINDOW)) {
-    return CMN_ERR_INVAL;
+  rc = validate_widget_kind(window, CMN_WIDGET_KIND_WINDOW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   hdr = (cmn_widget_header_t *)window;
   if (hdr->on_close != NULL) {
@@ -3446,9 +3967,11 @@ cmn_error_e cmn_window_trigger_close(cmn_window_t *window) {
  */
 cmn_error_e cmn_window_set_on_moved(cmn_window_t *window,
                                     cmn_window_event_fn cb, void *userdata) {
+  cmn_error_e rc;
   cmn_widget_header_t *hdr;
-  if (!is_valid_kind(window, CMN_WIDGET_KIND_WINDOW)) {
-    return CMN_ERR_INVAL;
+  rc = validate_widget_kind(window, CMN_WIDGET_KIND_WINDOW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   hdr = (cmn_widget_header_t *)window;
   hdr->on_moved = cb;
@@ -3462,9 +3985,11 @@ cmn_error_e cmn_window_set_on_moved(cmn_window_t *window,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_window_trigger_moved(cmn_window_t *window) {
+  cmn_error_e rc;
   cmn_widget_header_t *hdr;
-  if (!is_valid_kind(window, CMN_WIDGET_KIND_WINDOW)) {
-    return CMN_ERR_INVAL;
+  rc = validate_widget_kind(window, CMN_WIDGET_KIND_WINDOW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   hdr = (cmn_widget_header_t *)window;
   if (hdr->on_moved != NULL) {
@@ -3482,9 +4007,11 @@ cmn_error_e cmn_window_trigger_moved(cmn_window_t *window) {
  */
 cmn_error_e cmn_window_set_on_activate(cmn_window_t *window,
                                        cmn_window_event_fn cb, void *userdata) {
+  cmn_error_e rc;
   cmn_widget_header_t *hdr;
-  if (!is_valid_kind(window, CMN_WIDGET_KIND_WINDOW)) {
-    return CMN_ERR_INVAL;
+  rc = validate_widget_kind(window, CMN_WIDGET_KIND_WINDOW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   hdr = (cmn_widget_header_t *)window;
   hdr->on_activate = cb;
@@ -3498,9 +4025,11 @@ cmn_error_e cmn_window_set_on_activate(cmn_window_t *window,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_window_trigger_activate(cmn_window_t *window) {
+  cmn_error_e rc;
   cmn_widget_header_t *hdr;
-  if (!is_valid_kind(window, CMN_WIDGET_KIND_WINDOW)) {
-    return CMN_ERR_INVAL;
+  rc = validate_widget_kind(window, CMN_WIDGET_KIND_WINDOW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   hdr = (cmn_widget_header_t *)window;
   if (hdr->on_activate != NULL) {
@@ -3517,9 +4046,11 @@ cmn_error_e cmn_window_trigger_activate(cmn_window_t *window) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_menu_add_separator(cmn_menu_t *menu) {
+  cmn_error_e rc;
   cmn_widget_header_t *hdr;
-  if (!is_valid_kind(menu, CMN_WIDGET_KIND_MENU)) {
-    return CMN_ERR_INVAL;
+  rc = validate_widget_kind(menu, CMN_WIDGET_KIND_MENU);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   hdr = (cmn_widget_header_t *)menu;
   if (hdr->menu_ext_count >= 32) {
@@ -3540,10 +4071,18 @@ cmn_error_e cmn_menu_add_separator(cmn_menu_t *menu) {
  */
 cmn_error_e cmn_menu_add_submenu(cmn_menu_t *menu, const char *title,
                                  cmn_menu_t *submenu) {
+  cmn_error_e rc;
   cmn_widget_header_t *hdr;
-  if (!is_valid_kind(menu, CMN_WIDGET_KIND_MENU) || title == NULL ||
-      !is_valid_kind(submenu, CMN_WIDGET_KIND_MENU)) {
+  rc = validate_widget_kind(menu, CMN_WIDGET_KIND_MENU);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (title == NULL) {
     return CMN_ERR_INVAL;
+  }
+  rc = validate_widget_kind(submenu, CMN_WIDGET_KIND_MENU);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   hdr = (cmn_widget_header_t *)menu;
   if (hdr->menu_ext_count >= 32) {
@@ -3564,8 +4103,13 @@ cmn_error_e cmn_menu_add_submenu(cmn_menu_t *menu, const char *title,
  */
 cmn_error_e cmn_menu_set_item_enabled(cmn_menu_t *menu, int index,
                                       cmn_bool_t enabled) {
+  cmn_error_e rc;
   cmn_widget_header_t *hdr;
-  if (!is_valid_kind(menu, CMN_WIDGET_KIND_MENU) || index < 0 || index >= 32 ||
+  rc = validate_widget_kind(menu, CMN_WIDGET_KIND_MENU);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (index < 0 || index >= 32 ||
       (enabled != CMN_FALSE && enabled != CMN_TRUE)) {
     return CMN_ERR_INVAL;
   }
@@ -3583,9 +4127,13 @@ cmn_error_e cmn_menu_set_item_enabled(cmn_menu_t *menu, int index,
  */
 cmn_error_e cmn_menu_get_item_enabled(const cmn_menu_t *menu, int index,
                                       cmn_bool_t *out_enabled) {
+  cmn_error_e rc;
   const cmn_widget_header_t *hdr;
-  if (!is_valid_kind(menu, CMN_WIDGET_KIND_MENU) || index < 0 || index >= 32 ||
-      out_enabled == NULL) {
+  rc = validate_widget_kind(menu, CMN_WIDGET_KIND_MENU);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (index < 0 || index >= 32 || out_enabled == NULL) {
     return CMN_ERR_INVAL;
   }
   hdr = (const cmn_widget_header_t *)menu;
@@ -3603,8 +4151,13 @@ cmn_error_e cmn_menu_get_item_enabled(const cmn_menu_t *menu, int index,
  */
 cmn_error_e cmn_menu_set_item_state(cmn_menu_t *menu, int index,
                                     cmn_check_state_e state) {
+  cmn_error_e rc;
   cmn_widget_header_t *hdr;
-  if (!is_valid_kind(menu, CMN_WIDGET_KIND_MENU) || index < 0 || index >= 32 ||
+  rc = validate_widget_kind(menu, CMN_WIDGET_KIND_MENU);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (index < 0 || index >= 32 ||
       (unsigned int)state > (unsigned int)CMN_CHECK_MIXED) {
     return CMN_ERR_INVAL;
   }
@@ -3622,9 +4175,13 @@ cmn_error_e cmn_menu_set_item_state(cmn_menu_t *menu, int index,
  */
 cmn_error_e cmn_menu_get_item_state(const cmn_menu_t *menu, int index,
                                     cmn_check_state_e *out_state) {
+  cmn_error_e rc;
   const cmn_widget_header_t *hdr;
-  if (!is_valid_kind(menu, CMN_WIDGET_KIND_MENU) || index < 0 || index >= 32 ||
-      out_state == NULL) {
+  rc = validate_widget_kind(menu, CMN_WIDGET_KIND_MENU);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (index < 0 || index >= 32 || out_state == NULL) {
     return CMN_ERR_INVAL;
   }
   hdr = (const cmn_widget_header_t *)menu;
@@ -3642,10 +4199,15 @@ cmn_error_e cmn_menu_get_item_state(const cmn_menu_t *menu, int index,
  */
 cmn_error_e cmn_menu_popup(cmn_menu_t *menu, cmn_window_t *window, int x,
                            int y) {
+  cmn_error_e rc;
   cmn_widget_header_t *hdr;
-  if (!is_valid_kind(menu, CMN_WIDGET_KIND_MENU) ||
-      !is_valid_kind(window, CMN_WIDGET_KIND_WINDOW)) {
-    return CMN_ERR_INVAL;
+  rc = validate_widget_kind(menu, CMN_WIDGET_KIND_MENU);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  rc = validate_widget_kind(window, CMN_WIDGET_KIND_WINDOW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   hdr = (cmn_widget_header_t *)menu;
   hdr->popup_x = x;
@@ -3664,8 +4226,12 @@ cmn_error_e cmn_menu_popup(cmn_menu_t *menu, cmn_window_t *window, int x,
  */
 cmn_error_e cmn_filepicker_set_mode(cmn_filepicker_t *filepicker,
                                     cmn_filepicker_mode_e mode) {
-  if (!is_valid_kind(filepicker, CMN_WIDGET_KIND_FILEPICKER) ||
-      (unsigned int)mode > (unsigned int)CMN_FILEPICKER_SELECT_DIR) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(filepicker, CMN_WIDGET_KIND_FILEPICKER);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if ((unsigned int)mode > (unsigned int)CMN_FILEPICKER_SELECT_DIR) {
     return CMN_ERR_INVAL;
   }
   ((cmn_widget_header_t *)filepicker)->fp_mode = mode;
@@ -3680,8 +4246,12 @@ cmn_error_e cmn_filepicker_set_mode(cmn_filepicker_t *filepicker,
  */
 cmn_error_e cmn_filepicker_get_mode(const cmn_filepicker_t *filepicker,
                                     cmn_filepicker_mode_e *out_mode) {
-  if (!is_valid_kind(filepicker, CMN_WIDGET_KIND_FILEPICKER) ||
-      out_mode == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(filepicker, CMN_WIDGET_KIND_FILEPICKER);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_mode == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_mode = ((const cmn_widget_header_t *)filepicker)->fp_mode;
@@ -3698,9 +4268,13 @@ cmn_error_e cmn_filepicker_get_mode(const cmn_filepicker_t *filepicker,
 cmn_error_e cmn_filepicker_set_filetypes(cmn_filepicker_t *filepicker,
                                          const char *const *extensions,
                                          size_t count) {
+  cmn_error_e rc;
   size_t i;
-  if (!is_valid_kind(filepicker, CMN_WIDGET_KIND_FILEPICKER) ||
-      (count > 0 && extensions == NULL)) {
+  rc = validate_widget_kind(filepicker, CMN_WIDGET_KIND_FILEPICKER);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if ((count > 0 && extensions == NULL)) {
     return CMN_ERR_INVAL;
   }
   for (i = 0; i < count; ++i) {
@@ -3721,8 +4295,12 @@ cmn_error_e cmn_filepicker_set_filetypes(cmn_filepicker_t *filepicker,
 cmn_error_e
 cmn_filepicker_get_filetype_count(const cmn_filepicker_t *filepicker,
                                   size_t *out_count) {
-  if (!is_valid_kind(filepicker, CMN_WIDGET_KIND_FILEPICKER) ||
-      out_count == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(filepicker, CMN_WIDGET_KIND_FILEPICKER);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_count == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_count = ((const cmn_widget_header_t *)filepicker)->fp_filetype_count;
@@ -3738,8 +4316,13 @@ cmn_filepicker_get_filetype_count(const cmn_filepicker_t *filepicker,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_button_set_tooltip(cmn_button_t *button, const char *tooltip) {
+  cmn_error_e rc;
   cmn_widget_header_t *hdr;
-  if (!is_valid_kind(button, CMN_WIDGET_KIND_BUTTON) || tooltip == NULL) {
+  rc = validate_widget_kind(button, CMN_WIDGET_KIND_BUTTON);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (tooltip == NULL) {
     return CMN_ERR_INVAL;
   }
   hdr = (cmn_widget_header_t *)button;
@@ -3754,7 +4337,12 @@ cmn_error_e cmn_button_set_tooltip(cmn_button_t *button, const char *tooltip) {
  */
 cmn_error_e cmn_button_get_tooltip(const cmn_button_t *button,
                                    const char **out_tooltip) {
-  if (!is_valid_kind(button, CMN_WIDGET_KIND_BUTTON) || out_tooltip == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(button, CMN_WIDGET_KIND_BUTTON);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_tooltip == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_tooltip = ((const cmn_widget_header_t *)button)->tooltip;
@@ -3768,8 +4356,13 @@ cmn_error_e cmn_button_get_tooltip(const cmn_button_t *button,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_button_set_image(cmn_button_t *button, const char *image_path) {
+  cmn_error_e rc;
   cmn_widget_header_t *hdr;
-  if (!is_valid_kind(button, CMN_WIDGET_KIND_BUTTON) || image_path == NULL) {
+  rc = validate_widget_kind(button, CMN_WIDGET_KIND_BUTTON);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (image_path == NULL) {
     return CMN_ERR_INVAL;
   }
   hdr = (cmn_widget_header_t *)button;
@@ -3784,8 +4377,12 @@ cmn_error_e cmn_button_set_image(cmn_button_t *button, const char *image_path) {
  */
 cmn_error_e cmn_button_get_image(const cmn_button_t *button,
                                  const char **out_image_path) {
-  if (!is_valid_kind(button, CMN_WIDGET_KIND_BUTTON) ||
-      out_image_path == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(button, CMN_WIDGET_KIND_BUTTON);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_image_path == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_image_path = ((const cmn_widget_header_t *)button)->icon_path;
@@ -3802,8 +4399,12 @@ cmn_error_e cmn_button_get_image(const cmn_button_t *button,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_label_set_multiline(cmn_label_t *label, cmn_bool_t multiline) {
-  if (!is_valid_kind(label, CMN_WIDGET_KIND_LABEL) ||
-      (multiline != CMN_FALSE && multiline != CMN_TRUE)) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(label, CMN_WIDGET_KIND_LABEL);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if ((multiline != CMN_FALSE && multiline != CMN_TRUE)) {
     return CMN_ERR_INVAL;
   }
   ((cmn_widget_header_t *)label)->multiline = multiline;
@@ -3818,7 +4419,12 @@ cmn_error_e cmn_label_set_multiline(cmn_label_t *label, cmn_bool_t multiline) {
  */
 cmn_error_e cmn_label_get_multiline(const cmn_label_t *label,
                                     cmn_bool_t *out_multiline) {
-  if (!is_valid_kind(label, CMN_WIDGET_KIND_LABEL) || out_multiline == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(label, CMN_WIDGET_KIND_LABEL);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_multiline == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_multiline = ((const cmn_widget_header_t *)label)->multiline;
@@ -3833,8 +4439,12 @@ cmn_error_e cmn_label_get_multiline(const cmn_label_t *label,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_label_set_align(cmn_label_t *label, cmn_text_align_e align) {
-  if (!is_valid_kind(label, CMN_WIDGET_KIND_LABEL) ||
-      (unsigned int)align > (unsigned int)CMN_TEXT_ALIGN_JUSTIFY) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(label, CMN_WIDGET_KIND_LABEL);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if ((unsigned int)align > (unsigned int)CMN_TEXT_ALIGN_JUSTIFY) {
     return CMN_ERR_INVAL;
   }
   ((cmn_widget_header_t *)label)->text_align = align;
@@ -3849,7 +4459,12 @@ cmn_error_e cmn_label_set_align(cmn_label_t *label, cmn_text_align_e align) {
  */
 cmn_error_e cmn_label_get_align(const cmn_label_t *label,
                                 cmn_text_align_e *out_align) {
-  if (!is_valid_kind(label, CMN_WIDGET_KIND_LABEL) || out_align == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(label, CMN_WIDGET_KIND_LABEL);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_align == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_align = ((const cmn_widget_header_t *)label)->text_align;
@@ -3863,8 +4478,10 @@ cmn_error_e cmn_label_get_align(const cmn_label_t *label,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_label_set_color(cmn_label_t *label, uint32_t rgba) {
-  if (!is_valid_kind(label, CMN_WIDGET_KIND_LABEL)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(label, CMN_WIDGET_KIND_LABEL);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   ((cmn_widget_header_t *)label)->fg_rgba = rgba;
   return CMN_SUCCESS;
@@ -3877,7 +4494,12 @@ cmn_error_e cmn_label_set_color(cmn_label_t *label, uint32_t rgba) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_label_get_color(const cmn_label_t *label, uint32_t *out_rgba) {
-  if (!is_valid_kind(label, CMN_WIDGET_KIND_LABEL) || out_rgba == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(label, CMN_WIDGET_KIND_LABEL);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_rgba == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_rgba = ((const cmn_widget_header_t *)label)->fg_rgba;
@@ -3891,8 +4513,10 @@ cmn_error_e cmn_label_get_color(const cmn_label_t *label, uint32_t *out_rgba) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_label_set_bgcolor(cmn_label_t *label, uint32_t rgba) {
-  if (!is_valid_kind(label, CMN_WIDGET_KIND_LABEL)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(label, CMN_WIDGET_KIND_LABEL);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   ((cmn_widget_header_t *)label)->bg_rgba = rgba;
   return CMN_SUCCESS;
@@ -3906,7 +4530,12 @@ cmn_error_e cmn_label_set_bgcolor(cmn_label_t *label, uint32_t rgba) {
  */
 cmn_error_e cmn_label_get_bgcolor(const cmn_label_t *label,
                                   uint32_t *out_rgba) {
-  if (!is_valid_kind(label, CMN_WIDGET_KIND_LABEL) || out_rgba == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(label, CMN_WIDGET_KIND_LABEL);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_rgba == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_rgba = ((const cmn_widget_header_t *)label)->bg_rgba;
@@ -3923,8 +4552,12 @@ cmn_error_e cmn_label_get_bgcolor(const cmn_label_t *label,
  */
 cmn_error_e cmn_textbox_set_editable(cmn_textbox_t *textbox,
                                      cmn_bool_t editable) {
-  if (!is_valid_kind(textbox, CMN_WIDGET_KIND_TEXTBOX) ||
-      (editable != CMN_FALSE && editable != CMN_TRUE)) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(textbox, CMN_WIDGET_KIND_TEXTBOX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if ((editable != CMN_FALSE && editable != CMN_TRUE)) {
     return CMN_ERR_INVAL;
   }
   ((cmn_widget_header_t *)textbox)->editable = editable;
@@ -3939,8 +4572,12 @@ cmn_error_e cmn_textbox_set_editable(cmn_textbox_t *textbox,
  */
 cmn_error_e cmn_textbox_get_editable(const cmn_textbox_t *textbox,
                                      cmn_bool_t *out_editable) {
-  if (!is_valid_kind(textbox, CMN_WIDGET_KIND_TEXTBOX) ||
-      out_editable == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(textbox, CMN_WIDGET_KIND_TEXTBOX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_editable == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_editable = ((const cmn_widget_header_t *)textbox)->editable;
@@ -3955,8 +4592,12 @@ cmn_error_e cmn_textbox_get_editable(const cmn_textbox_t *textbox,
  */
 cmn_error_e cmn_textbox_set_autoselect(cmn_textbox_t *textbox,
                                        cmn_bool_t autoselect) {
-  if (!is_valid_kind(textbox, CMN_WIDGET_KIND_TEXTBOX) ||
-      (autoselect != CMN_FALSE && autoselect != CMN_TRUE)) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(textbox, CMN_WIDGET_KIND_TEXTBOX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if ((autoselect != CMN_FALSE && autoselect != CMN_TRUE)) {
     return CMN_ERR_INVAL;
   }
   ((cmn_widget_header_t *)textbox)->autoselect = autoselect;
@@ -3971,8 +4612,12 @@ cmn_error_e cmn_textbox_set_autoselect(cmn_textbox_t *textbox,
  */
 cmn_error_e cmn_textbox_get_autoselect(const cmn_textbox_t *textbox,
                                        cmn_bool_t *out_autoselect) {
-  if (!is_valid_kind(textbox, CMN_WIDGET_KIND_TEXTBOX) ||
-      out_autoselect == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(textbox, CMN_WIDGET_KIND_TEXTBOX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_autoselect == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_autoselect = ((const cmn_widget_header_t *)textbox)->autoselect;
@@ -3988,9 +4633,13 @@ cmn_error_e cmn_textbox_get_autoselect(const cmn_textbox_t *textbox,
  */
 cmn_error_e cmn_textbox_select_range(cmn_textbox_t *textbox, int start,
                                      int end) {
+  cmn_error_e rc;
   cmn_widget_header_t *hdr;
-  if (!is_valid_kind(textbox, CMN_WIDGET_KIND_TEXTBOX) || start < 0 ||
-      (end != -1 && end < start)) {
+  rc = validate_widget_kind(textbox, CMN_WIDGET_KIND_TEXTBOX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (start < 0 || (end != -1 && end < start)) {
     return CMN_ERR_INVAL;
   }
   hdr = (cmn_widget_header_t *)textbox;
@@ -4008,9 +4657,13 @@ cmn_error_e cmn_textbox_select_range(cmn_textbox_t *textbox, int start,
  */
 cmn_error_e cmn_textbox_get_selection_range(const cmn_textbox_t *textbox,
                                             int *out_start, int *out_end) {
+  cmn_error_e rc;
   const cmn_widget_header_t *hdr;
-  if (!is_valid_kind(textbox, CMN_WIDGET_KIND_TEXTBOX) || out_start == NULL ||
-      out_end == NULL) {
+  rc = validate_widget_kind(textbox, CMN_WIDGET_KIND_TEXTBOX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_start == NULL || out_end == NULL) {
     return CMN_ERR_INVAL;
   }
   hdr = (const cmn_widget_header_t *)textbox;
@@ -4028,8 +4681,12 @@ cmn_error_e cmn_textbox_get_selection_range(const cmn_textbox_t *textbox,
  */
 cmn_error_e cmn_textbox_clipboard_ops(cmn_textbox_t *textbox,
                                       cmn_clipboard_op_e op) {
-  if (!is_valid_kind(textbox, CMN_WIDGET_KIND_TEXTBOX) ||
-      (unsigned int)op > (unsigned int)CMN_CLIPBOARD_PASTE) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(textbox, CMN_WIDGET_KIND_TEXTBOX);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if ((unsigned int)op > (unsigned int)CMN_CLIPBOARD_PASTE) {
     return CMN_ERR_INVAL;
   }
   return CMN_SUCCESS;
@@ -4050,8 +4707,11 @@ cmn_error_e cmn_textview_set_font(cmn_textview_t *textview, const char *family,
   cmn_widget_header_t *hdr;
   char next_family[64];
   cmn_error_e rc;
-  if (!is_valid_kind(textview, CMN_WIDGET_KIND_TEXTVIEW) || family == NULL ||
-      size <= 0.0) {
+  rc = validate_widget_kind(textview, CMN_WIDGET_KIND_TEXTVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (family == NULL || size <= 0.0) {
     return CMN_ERR_INVAL;
   }
   rc = cmn_strcpy_s(next_family, sizeof(next_family), family);
@@ -4059,7 +4719,14 @@ cmn_error_e cmn_textview_set_font(cmn_textview_t *textview, const char *family,
     return rc;
   }
   hdr = (cmn_widget_header_t *)textview;
+#if defined(_MSC_VER) && (_MSC_VER >= 1400)
+  if (memcpy_s(hdr->font_family, sizeof(hdr->font_family), next_family,
+               sizeof(hdr->font_family)) != 0) {
+    return CMN_ERR_IO;
+  }
+#else
   memcpy(hdr->font_family, next_family, sizeof(hdr->font_family));
+#endif
   hdr->font_size = size;
   hdr->font_style_mask = style_mask;
   return CMN_SUCCESS;
@@ -4076,9 +4743,13 @@ cmn_error_e cmn_textview_set_font(cmn_textview_t *textview, const char *family,
 cmn_error_e cmn_textview_get_font(const cmn_textview_t *textview,
                                   const char **out_family, double *out_size,
                                   uint32_t *out_style_mask) {
+  cmn_error_e rc;
   const cmn_widget_header_t *hdr;
-  if (!is_valid_kind(textview, CMN_WIDGET_KIND_TEXTVIEW) ||
-      out_family == NULL || out_size == NULL || out_style_mask == NULL) {
+  rc = validate_widget_kind(textview, CMN_WIDGET_KIND_TEXTVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_family == NULL || out_size == NULL || out_style_mask == NULL) {
     return CMN_ERR_INVAL;
   }
   hdr = (const cmn_widget_header_t *)textview;
@@ -4097,9 +4768,11 @@ cmn_error_e cmn_textview_get_font(const cmn_textview_t *textview,
  */
 cmn_error_e cmn_textview_set_colors(cmn_textview_t *textview,
                                     uint32_t text_rgba, uint32_t bg_rgba) {
+  cmn_error_e rc;
   cmn_widget_header_t *hdr;
-  if (!is_valid_kind(textview, CMN_WIDGET_KIND_TEXTVIEW)) {
-    return CMN_ERR_INVAL;
+  rc = validate_widget_kind(textview, CMN_WIDGET_KIND_TEXTVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   hdr = (cmn_widget_header_t *)textview;
   hdr->fg_rgba = text_rgba;
@@ -4117,9 +4790,13 @@ cmn_error_e cmn_textview_set_colors(cmn_textview_t *textview,
 cmn_error_e cmn_textview_get_colors(const cmn_textview_t *textview,
                                     uint32_t *out_text_rgba,
                                     uint32_t *out_bg_rgba) {
+  cmn_error_e rc;
   const cmn_widget_header_t *hdr;
-  if (!is_valid_kind(textview, CMN_WIDGET_KIND_TEXTVIEW) ||
-      out_text_rgba == NULL || out_bg_rgba == NULL) {
+  rc = validate_widget_kind(textview, CMN_WIDGET_KIND_TEXTVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_text_rgba == NULL || out_bg_rgba == NULL) {
     return CMN_ERR_INVAL;
   }
   hdr = (const cmn_widget_header_t *)textview;
@@ -4135,8 +4812,12 @@ cmn_error_e cmn_textview_get_colors(const cmn_textview_t *textview,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_textview_set_wrap(cmn_textview_t *textview, cmn_bool_t wrap) {
-  if (!is_valid_kind(textview, CMN_WIDGET_KIND_TEXTVIEW) ||
-      (wrap != CMN_FALSE && wrap != CMN_TRUE)) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(textview, CMN_WIDGET_KIND_TEXTVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if ((wrap != CMN_FALSE && wrap != CMN_TRUE)) {
     return CMN_ERR_INVAL;
   }
   ((cmn_widget_header_t *)textview)->text_wrap = wrap;
@@ -4151,7 +4832,12 @@ cmn_error_e cmn_textview_set_wrap(cmn_textview_t *textview, cmn_bool_t wrap) {
  */
 cmn_error_e cmn_textview_get_wrap(const cmn_textview_t *textview,
                                   cmn_bool_t *out_wrap) {
-  if (!is_valid_kind(textview, CMN_WIDGET_KIND_TEXTVIEW) || out_wrap == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(textview, CMN_WIDGET_KIND_TEXTVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_wrap == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_wrap = ((const cmn_widget_header_t *)textview)->text_wrap;
@@ -4170,8 +4856,10 @@ cmn_error_e cmn_textview_get_wrap(const cmn_textview_t *textview,
 cmn_error_e cmn_tableview_set_on_data(cmn_tableview_t *tableview,
                                       cmn_tableview_data_fn cb,
                                       void *userdata) {
-  if (!is_valid_kind(tableview, CMN_WIDGET_KIND_TABLEVIEW)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(tableview, CMN_WIDGET_KIND_TABLEVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   tableview->on_data = cb;
   tableview->data_userdata = userdata;
@@ -4189,8 +4877,12 @@ cmn_error_e cmn_tableview_set_on_data(cmn_tableview_t *tableview,
 cmn_error_e cmn_tableview_set_column_limits(cmn_tableview_t *tableview,
                                             uint32_t col, int min_width,
                                             int max_width) {
-  if (!is_valid_kind(tableview, CMN_WIDGET_KIND_TABLEVIEW) ||
-      col >= tableview->col_count || min_width < 0 || max_width < min_width) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(tableview, CMN_WIDGET_KIND_TABLEVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (col >= tableview->col_count || min_width < 0 || max_width < min_width) {
     return CMN_ERR_INVAL;
   }
   tableview->col_min_widths[col] = min_width;
@@ -4209,8 +4901,12 @@ cmn_error_e cmn_tableview_set_column_limits(cmn_tableview_t *tableview,
 cmn_error_e cmn_tableview_get_column_limits(const cmn_tableview_t *tableview,
                                             uint32_t col, int *out_min_width,
                                             int *out_max_width) {
-  if (!is_valid_kind(tableview, CMN_WIDGET_KIND_TABLEVIEW) ||
-      col >= tableview->col_count || out_min_width == NULL ||
+  cmn_error_e rc;
+  rc = validate_widget_kind(tableview, CMN_WIDGET_KIND_TABLEVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (col >= tableview->col_count || out_min_width == NULL ||
       out_max_width == NULL) {
     return CMN_ERR_INVAL;
   }
@@ -4227,8 +4923,12 @@ cmn_error_e cmn_tableview_get_column_limits(const cmn_tableview_t *tableview,
  */
 cmn_error_e cmn_tableview_set_column_freeze(cmn_tableview_t *tableview,
                                             uint32_t freeze_cols) {
-  if (!is_valid_kind(tableview, CMN_WIDGET_KIND_TABLEVIEW) ||
-      freeze_cols > tableview->col_count) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(tableview, CMN_WIDGET_KIND_TABLEVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (freeze_cols > tableview->col_count) {
     return CMN_ERR_INVAL;
   }
   tableview->freeze_cols = freeze_cols;
@@ -4243,8 +4943,12 @@ cmn_error_e cmn_tableview_set_column_freeze(cmn_tableview_t *tableview,
  */
 cmn_error_e cmn_tableview_get_column_freeze(const cmn_tableview_t *tableview,
                                             uint32_t *out_freeze_cols) {
-  if (!is_valid_kind(tableview, CMN_WIDGET_KIND_TABLEVIEW) ||
-      out_freeze_cols == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(tableview, CMN_WIDGET_KIND_TABLEVIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_freeze_cols == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_freeze_cols = tableview->freeze_cols;
@@ -4262,8 +4966,12 @@ cmn_error_e cmn_tableview_get_column_freeze(const cmn_tableview_t *tableview,
  */
 cmn_error_e cmn_view_draw_rect(cmn_view_t *view, cmn_rect_t rect,
                                uint32_t rgba) {
-  if (!is_valid_kind(view, CMN_WIDGET_KIND_VIEW) || rect.width < 0 ||
-      rect.height < 0) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(view, CMN_WIDGET_KIND_VIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (rect.width < 0 || rect.height < 0) {
     return CMN_ERR_INVAL;
   }
   view->last_rect = rect;
@@ -4284,8 +4992,10 @@ cmn_error_e cmn_view_draw_rect(cmn_view_t *view, cmn_rect_t rect,
  */
 cmn_error_e cmn_view_draw_line(cmn_view_t *view, int x0, int y0, int x1, int y1,
                                uint32_t rgba) {
-  if (!is_valid_kind(view, CMN_WIDGET_KIND_VIEW)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(view, CMN_WIDGET_KIND_VIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   view->last_x0 = x0;
   view->last_y0 = y0;
@@ -4306,7 +5016,12 @@ cmn_error_e cmn_view_draw_line(cmn_view_t *view, int x0, int y0, int x1, int y1,
  */
 cmn_error_e cmn_view_draw_text(cmn_view_t *view, const char *text, int x,
                                int y) {
-  if (!is_valid_kind(view, CMN_WIDGET_KIND_VIEW) || text == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(view, CMN_WIDGET_KIND_VIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (text == NULL) {
     return CMN_ERR_INVAL;
   }
   view->last_x0 = x;
@@ -4323,7 +5038,12 @@ cmn_error_e cmn_view_draw_text(cmn_view_t *view, const char *text, int x,
  */
 cmn_error_e cmn_view_get_draw_command_count(const cmn_view_t *view,
                                             uint32_t *out_count) {
-  if (!is_valid_kind(view, CMN_WIDGET_KIND_VIEW) || out_count == NULL) {
+  cmn_error_e rc;
+  rc = validate_widget_kind(view, CMN_WIDGET_KIND_VIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_count == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_count = view->draw_cmd_count;
@@ -4339,8 +5059,10 @@ cmn_error_e cmn_view_get_draw_command_count(const cmn_view_t *view,
  */
 cmn_error_e cmn_view_set_on_wheel(cmn_view_t *view, cmn_view_event_fn cb,
                                   void *userdata) {
-  if (!is_valid_kind(view, CMN_WIDGET_KIND_VIEW)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(view, CMN_WIDGET_KIND_VIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   view->on_wheel = cb;
   view->wheel_userdata = userdata;
@@ -4353,8 +5075,10 @@ cmn_error_e cmn_view_set_on_wheel(cmn_view_t *view, cmn_view_event_fn cb,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_view_trigger_wheel(cmn_view_t *view) {
-  if (!is_valid_kind(view, CMN_WIDGET_KIND_VIEW)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(view, CMN_WIDGET_KIND_VIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   if (view->on_wheel != NULL) {
     return view->on_wheel(view->wheel_userdata);
@@ -4371,8 +5095,10 @@ cmn_error_e cmn_view_trigger_wheel(cmn_view_t *view) {
  */
 cmn_error_e cmn_view_set_on_drag(cmn_view_t *view, cmn_view_event_fn cb,
                                  void *userdata) {
-  if (!is_valid_kind(view, CMN_WIDGET_KIND_VIEW)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(view, CMN_WIDGET_KIND_VIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   view->on_drag = cb;
   view->drag_userdata = userdata;
@@ -4385,8 +5111,10 @@ cmn_error_e cmn_view_set_on_drag(cmn_view_t *view, cmn_view_event_fn cb,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_view_trigger_drag(cmn_view_t *view) {
-  if (!is_valid_kind(view, CMN_WIDGET_KIND_VIEW)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(view, CMN_WIDGET_KIND_VIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   if (view->on_drag != NULL) {
     return view->on_drag(view->drag_userdata);
@@ -4403,8 +5131,10 @@ cmn_error_e cmn_view_trigger_drag(cmn_view_t *view) {
  */
 cmn_error_e cmn_view_set_on_key_down(cmn_view_t *view, cmn_view_event_fn cb,
                                      void *userdata) {
-  if (!is_valid_kind(view, CMN_WIDGET_KIND_VIEW)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(view, CMN_WIDGET_KIND_VIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   view->on_key_down = cb;
   view->key_down_userdata = userdata;
@@ -4417,8 +5147,10 @@ cmn_error_e cmn_view_set_on_key_down(cmn_view_t *view, cmn_view_event_fn cb,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_view_trigger_key_down(cmn_view_t *view) {
-  if (!is_valid_kind(view, CMN_WIDGET_KIND_VIEW)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(view, CMN_WIDGET_KIND_VIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   if (view->on_key_down != NULL) {
     return view->on_key_down(view->key_down_userdata);
@@ -4435,8 +5167,10 @@ cmn_error_e cmn_view_trigger_key_down(cmn_view_t *view) {
  */
 cmn_error_e cmn_view_set_on_key_up(cmn_view_t *view, cmn_view_event_fn cb,
                                    void *userdata) {
-  if (!is_valid_kind(view, CMN_WIDGET_KIND_VIEW)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(view, CMN_WIDGET_KIND_VIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   view->on_key_up = cb;
   view->key_up_userdata = userdata;
@@ -4449,8 +5183,10 @@ cmn_error_e cmn_view_set_on_key_up(cmn_view_t *view, cmn_view_event_fn cb,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_view_trigger_key_up(cmn_view_t *view) {
-  if (!is_valid_kind(view, CMN_WIDGET_KIND_VIEW)) {
-    return CMN_ERR_INVAL;
+  cmn_error_e rc;
+  rc = validate_widget_kind(view, CMN_WIDGET_KIND_VIEW);
+  if (rc != CMN_SUCCESS) {
+    return rc;
   }
   if (view->on_key_up != NULL) {
     return view->on_key_up(view->key_up_userdata);
@@ -4467,8 +5203,12 @@ cmn_error_e cmn_view_trigger_key_up(cmn_view_t *view) {
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_widget_set_enabled(void *widget, cmn_bool_t enabled) {
-  if (!is_visual_widget(widget) ||
-      (enabled != CMN_FALSE && enabled != CMN_TRUE)) {
+  cmn_error_e rc;
+  rc = validate_visual_widget(widget);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if ((enabled != CMN_FALSE && enabled != CMN_TRUE)) {
     return CMN_ERR_INVAL;
   }
   ((cmn_widget_header_t *)widget)->enabled = enabled;
@@ -4483,7 +5223,12 @@ cmn_error_e cmn_widget_set_enabled(void *widget, cmn_bool_t enabled) {
  */
 cmn_error_e cmn_widget_get_enabled(const void *widget,
                                    cmn_bool_t *out_enabled) {
-  if (!is_visual_widget(widget) || out_enabled == NULL) {
+  cmn_error_e rc;
+  rc = validate_visual_widget(widget);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_enabled == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_enabled = ((const cmn_widget_header_t *)widget)->enabled;
@@ -4497,8 +5242,12 @@ cmn_error_e cmn_widget_get_enabled(const void *widget,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_widget_set_visible(void *widget, cmn_bool_t visible) {
-  if (!is_visual_widget(widget) ||
-      (visible != CMN_FALSE && visible != CMN_TRUE)) {
+  cmn_error_e rc;
+  rc = validate_visual_widget(widget);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if ((visible != CMN_FALSE && visible != CMN_TRUE)) {
     return CMN_ERR_INVAL;
   }
   ((cmn_widget_header_t *)widget)->visible = visible;
@@ -4513,7 +5262,12 @@ cmn_error_e cmn_widget_set_visible(void *widget, cmn_bool_t visible) {
  */
 cmn_error_e cmn_widget_get_visible(const void *widget,
                                    cmn_bool_t *out_visible) {
-  if (!is_visual_widget(widget) || out_visible == NULL) {
+  cmn_error_e rc;
+  rc = validate_visual_widget(widget);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_visible == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_visible = ((const cmn_widget_header_t *)widget)->visible;
@@ -4528,8 +5282,13 @@ cmn_error_e cmn_widget_get_visible(const void *widget,
  * @return CMN_SUCCESS on success, error code otherwise.
  */
 cmn_error_e cmn_widget_set_padding(void *widget, cmn_edges_t padding) {
-  if (!is_visual_widget(widget) || padding.top < 0 || padding.right < 0 ||
-      padding.bottom < 0 || padding.left < 0) {
+  cmn_error_e rc;
+  rc = validate_visual_widget(widget);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (padding.top < 0 || padding.right < 0 || padding.bottom < 0 ||
+      padding.left < 0) {
     return CMN_ERR_INVAL;
   }
   ((cmn_widget_header_t *)widget)->padding = padding;
@@ -4544,7 +5303,12 @@ cmn_error_e cmn_widget_set_padding(void *widget, cmn_edges_t padding) {
  */
 cmn_error_e cmn_widget_get_padding(const void *widget,
                                    cmn_edges_t *out_padding) {
-  if (!is_visual_widget(widget) || out_padding == NULL) {
+  cmn_error_e rc;
+  rc = validate_visual_widget(widget);
+  if (rc != CMN_SUCCESS) {
+    return rc;
+  }
+  if (out_padding == NULL) {
     return CMN_ERR_INVAL;
   }
   *out_padding = ((const cmn_widget_header_t *)widget)->padding;

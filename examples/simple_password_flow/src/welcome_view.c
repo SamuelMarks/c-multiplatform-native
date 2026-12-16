@@ -16,13 +16,14 @@
 welcome_view_data_t *g_welcome_data = NULL;
 
 /**
- * @brief Preserves the first non-zero integer status code during teardown.
+ * @brief Preserves the first non-success `cmn_error_e` during teardown.
  * @param cur Previously accumulated status code.
  * @param next Newly observed status code.
- * @return `cur` if non-zero, otherwise `next`.
+ * @return `cur` if non-success, otherwise `next`.
  */
-static int calc_welcome_acc_err(int cur, int next) {
-  return (cur != 0) ? cur : next;
+static CMN_NO_DISCARD cmn_error_e
+combine_welcome_teardown_destroy(cmn_error_e cur, cmn_error_e next) {
+  return (cur != CMN_SUCCESS) ? cur : next;
 }
 
 /**
@@ -33,23 +34,24 @@ static int calc_welcome_acc_err(int cur, int next) {
  * @return CMN_SUCCESS on success.
  */
 cmn_error_e welcome_view_cleanup(int destroy_root) {
-  int acc = 0;
+  cmn_error_e acc = CMN_SUCCESS;
   if (g_welcome_data != NULL) {
     if (g_welcome_data->btn_logout != NULL) {
-      acc = calc_welcome_acc_err(
-          acc, (int)cmn_button_destroy(&g_welcome_data->btn_logout));
+      acc = combine_welcome_teardown_destroy(
+          acc, cmn_button_destroy(&g_welcome_data->btn_logout));
     }
     if (g_welcome_data->lbl_welcome != NULL) {
-      acc = calc_welcome_acc_err(
-          acc, (int)cmn_label_destroy(&g_welcome_data->lbl_welcome));
+      acc = combine_welcome_teardown_destroy(
+          acc, cmn_label_destroy(&g_welcome_data->lbl_welcome));
     }
     if (destroy_root && g_welcome_data->root != NULL) {
-      acc = calc_welcome_acc_err(acc,
-                                 (int)cmn_flex_destroy(&g_welcome_data->root));
+      acc = combine_welcome_teardown_destroy(
+          acc, cmn_flex_destroy(&g_welcome_data->root));
     }
-    acc = calc_welcome_acc_err(acc, (int)cmn_free((void **)&g_welcome_data));
+    acc = combine_welcome_teardown_destroy(acc,
+                                           cmn_free((void **)&g_welcome_data));
   }
-  return (cmn_error_e)acc;
+  return acc;
 }
 
 /**

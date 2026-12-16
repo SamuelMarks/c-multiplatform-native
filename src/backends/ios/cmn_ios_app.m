@@ -3,6 +3,7 @@
 #include "cmn/memory.h"
 #include "cmn_internal.h"
 #import <UIKit/UIKit.h>
+#include <stdio.h>
 /* clang-format on */
 
 /**
@@ -78,26 +79,6 @@ cmn_error_e cmn_app_destroy(cmn_app_t **app) {
   return cmn_free((void **)app);
 }
 
-#ifndef CMN_TESTING
-/**
- * @brief Executes a queued UI task on the iOS main queue and halts the app loop
- * on failure.
- * @param app Active iOS application instance.
- * @param task Callback to invoke.
- * @param ud Opaque payload passed to `task`.
- * @return Status code returned by `task`.
- */
-static cmn_error_e
-ios_async_task_destroy(cmn_app_t *app, cmn_error_e (*task)(void *), void *ud) {
-  cmn_error_e task_rc = task(ud);
-  if (task_rc != CMN_SUCCESS) {
-    app->is_running = 0;
-    return task_rc;
-  }
-  return CMN_SUCCESS;
-}
-#endif
-
 /**
  * @brief Posts a task to the native UI thread and clears `*inout_userdata` once
  * ownership has been transferred to synchronous execution or the native queue.
@@ -120,7 +101,12 @@ cmn_error_e cmn_backend_post_task_owned(cmn_app_t *app,
   return task(ud);
 #else
   dispatch_async(dispatch_get_main_queue(), ^{
-    ios_async_task_destroy(app, task, ud);
+    cmn_error_e task_rc = task(ud);
+    if (task_rc != CMN_SUCCESS) {
+      fprintf(stderr, "iOS queued UI task failed: " CMN_INT32_FMT "\n",
+              (int)task_rc);
+      app->is_running = 0;
+    }
   });
   return CMN_SUCCESS;
 #endif

@@ -163,9 +163,18 @@ TEST test_error_cfc_translation(void) {
     ASSERT_EQ(i, (int)cfc_err);
   }
 
+  ASSERT_EQ(CMN_ERR_IO, cmn_error_map_cfc((cfc_error_e)-1));
+  ASSERT_EQ(CMN_ERR_IO, cmn_error_map_cfc((cfc_error_e)9999));
+  ASSERT_EQ(CFC_ERR_IO, cmn_error_map_to_cfc((cmn_error_e)-1));
+  ASSERT_EQ(CFC_ERR_IO, cmn_error_map_to_cfc((cmn_error_e)9999));
+
+  ASSERT_EQ(CMN_SUCCESS, cmn_error_from_cfc((cfc_error_e)-1, &cmn_err));
+  ASSERT_EQ(CMN_ERR_IO, cmn_err);
   ASSERT_EQ(CMN_SUCCESS, cmn_error_from_cfc((cfc_error_e)9999, &cmn_err));
   ASSERT_EQ(CMN_ERR_IO, cmn_err);
 
+  ASSERT_EQ(CMN_SUCCESS, cmn_error_to_cfc((cmn_error_e)-1, &cfc_err));
+  ASSERT_EQ(CFC_ERR_IO, cfc_err);
   ASSERT_EQ(CMN_SUCCESS, cmn_error_to_cfc((cmn_error_e)9999, &cfc_err));
   ASSERT_EQ(CFC_ERR_IO, cfc_err);
 

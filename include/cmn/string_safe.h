@@ -26,9 +26,11 @@ extern "C" {
  * @def CMN_NUM_FORMAT
  * @brief Format specifier for 64-bit integers.
  */
-#if defined(_MSC_VER)
+#if defined(_MSC_VER) ||                                                       \
+    (defined(_WIN32) && !defined(_UCRT) &&                                     \
+     (!defined(__USE_MINGW_ANSI_STDIO) || !__USE_MINGW_ANSI_STDIO))
 #define CMN_NUM_FORMAT "%I64d"
-#elif defined(__LP64__) || defined(_LP64)
+#elif (defined(__LP64__) || defined(_LP64)) && !defined(__APPLE__)
 #define CMN_NUM_FORMAT "%ld"
 #else
 #define CMN_NUM_FORMAT "%lld"
@@ -84,6 +86,10 @@ CMN_NO_DISCARD cmn_error_e cmn_strdup(const char *src, char **out_str);
 CMN_NO_DISCARD cmn_error_e cmn_sprintf_s(char *dest, size_t dest_size,
                                          const char *format, ...)
     CMN_PRINTF_ATTR(3, 4);
+
+#if !defined(__DOXYGEN__) && defined(__GNUC__)
+#define cmn_sprintf_s __extension__ cmn_sprintf_s
+#endif
 
 #ifdef CMN_TESTING
 /**

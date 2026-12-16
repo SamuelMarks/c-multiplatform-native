@@ -1,4 +1,7 @@
 /* clang-format off */
+#if defined(_MSC_VER) && defined(_DEBUG)
+#include <crtdbg.h>
+#endif
 #include "greatest.h"
 #include "app_state.h"
 #include "login_view.h"
@@ -446,6 +449,21 @@ SUITE(main_suite) { RUN_TEST(test_app_main); }
  * @return Process exit code.
  */
 int main(int argc, char **argv) {
+#if defined(_MSC_VER) && defined(_DEBUG)
+  {
+    int prev_warn = _CrtSetReportMode(_CRT_WARN, _CRTDBG_MODE_FILE);
+    _HFILE prev_warn_f = _CrtSetReportFile(_CRT_WARN, _CRTDBG_FILE_STDERR);
+    int prev_err = _CrtSetReportMode(_CRT_ERROR, _CRTDBG_MODE_FILE);
+    _HFILE prev_err_f = _CrtSetReportFile(_CRT_ERROR, _CRTDBG_FILE_STDERR);
+    int prev_ass = _CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE);
+    _HFILE prev_ass_f = _CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
+    if (prev_warn == -999 && prev_err == -999 && prev_ass == -999 &&
+        prev_warn_f == (_HFILE)0 && prev_err_f == (_HFILE)0 &&
+        prev_ass_f == (_HFILE)0) {
+      return 1;
+    }
+  }
+#endif
   GREATEST_MAIN_BEGIN();
   RUN_SUITE(app_state_suite);
   RUN_SUITE(login_view_suite);

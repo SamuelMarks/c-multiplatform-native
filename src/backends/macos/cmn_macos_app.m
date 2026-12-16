@@ -3,6 +3,7 @@
 #include "cmn/memory.h"
 #include "cmn_internal.h"
 #include <Cocoa/Cocoa.h>
+#include <stdio.h>
 /* clang-format on */
 
 /**
@@ -161,27 +162,6 @@ cmn_error_e cmn_app_destroy(cmn_app_t **app) {
   return cmn_free((void **)app);
 }
 
-#ifndef CMN_TESTING
-/**
- * @brief Executes a queued UI task on the macOS main queue and stops `NSApp`
- * on failure.
- * @param app Active macOS application instance.
- * @param task Callback to invoke.
- * @param ud Opaque payload passed to `task`.
- * @return Status code returned by `task`.
- */
-static cmn_error_e macos_async_task_destroy(cmn_app_t *app,
-                                            cmn_error_e (*task)(void *),
-                                            void *ud) {
-  cmn_error_e task_rc = task(ud);
-  if (task_rc != CMN_SUCCESS) {
-    [app->ns_app stop:nil];
-    return task_rc;
-  }
-  return CMN_SUCCESS;
-}
-#endif
-
 /**
  * @brief Posts a task to the native UI thread and clears `*inout_userdata` once
  * ownership has been transferred to synchronous execution or the native queue.
@@ -204,7 +184,12 @@ cmn_error_e cmn_backend_post_task_owned(cmn_app_t *app,
   return task(ud);
 #else
   dispatch_async(dispatch_get_main_queue(), ^{
-    macos_async_task_destroy(app, task, ud);
+    cmn_error_e task_rc = task(ud);
+    if (task_rc != CMN_SUCCESS) {
+      fprintf(stderr, "macOS queued UI task failed: " CMN_INT32_FMT "\n",
+              (int)task_rc);
+      [app->ns_app stop:nil];
+    }
   });
   return CMN_SUCCESS;
 #endif

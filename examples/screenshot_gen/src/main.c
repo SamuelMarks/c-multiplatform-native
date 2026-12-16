@@ -42,14 +42,19 @@ int main(int argc, char **argv) {
       const char *name = NULL;
       char html_path[1024];
       rc = cmn_screenshot_get_scene_name(i, &name);
-      if (rc == CMN_SUCCESS) {
-        rc = cmn_sprintf_s(html_path, sizeof(html_path), "%s/%s_web.html",
-                           web_html_dir, name);
-      }
-      if (rc == CMN_SUCCESS) {
-        rc = cmn_screenshot_write_web_html(i, html_path);
-      }
       if (rc != CMN_SUCCESS) {
+        printf("Failed to get scene name: " CMN_INT32_FMT "%c", (int)rc, 10);
+        return (int)rc;
+      }
+      rc = cmn_sprintf_s(html_path, sizeof(html_path), "%s/%s_web.html",
+                         web_html_dir, name);
+      if (rc != CMN_SUCCESS) {
+        printf("Failed to format HTML path: " CMN_INT32_FMT "%c", (int)rc, 10);
+        return (int)rc;
+      }
+      rc = cmn_screenshot_write_web_html(i, html_path);
+      if (rc != CMN_SUCCESS) {
+        printf("Failed to write web HTML: " CMN_INT32_FMT "%c", (int)rc, 10);
         return (int)rc;
       }
     }

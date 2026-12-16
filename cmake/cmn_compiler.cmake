@@ -32,6 +32,13 @@ endif()
 if(MSVC AND CMAKE_HOST_UNIX)
     # Wine MSVC expects standard -I rather than host-path -external:I flags
     set(CMAKE_INCLUDE_SYSTEM_FLAG_C "-I")
+    if(POLICY CMP0141 AND (NOT DEFINED CMAKE_MSVC_DEBUG_INFORMATION_FORMAT OR "${CMAKE_MSVC_DEBUG_INFORMATION_FORMAT}" STREQUAL ""))
+        set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "$<$<CONFIG:Debug,RelWithDebInfo>:Embedded>")
+    endif()
+    if("${CMAKE_C_CL_SHOWINCLUDES_PREFIX}" STREQUAL "")
+        set(CMAKE_C_CL_SHOWINCLUDES_PREFIX "Note: including file: ")
+        set(CMAKE_CL_SHOWINCLUDES_PREFIX "Note: including file: ")
+    endif()
 endif()
 
 # ==============================================================================
@@ -76,6 +83,8 @@ endif()
 set(_CMN_MSVC_RUNTIME_LIBRARY "")
 set(_CMN_MSVC_DEBUG_FORMAT "")
 set(_CMN_RTC_FLAG "")
+set(_CMN_RTC_CLEAN "")
+set(_CMN_RTC_OVERRIDE_ACTIVE FALSE)
 
 if(_CMN_IS_MSVC_FRONTEND)
     if(CMAKE_C_FLAGS MATCHES "[/-]W[0-4]")
@@ -118,14 +127,19 @@ if(_CMN_IS_MSVC_FRONTEND)
 
     string(TOUPPER "${_cmn_effective_rtc}" _cmn_rtc_upper)
     if(_cmn_rtc_upper STREQUAL "OFF" OR _cmn_rtc_upper STREQUAL "NONE")
+        set(_CMN_RTC_OVERRIDE_ACTIVE TRUE)
+        set(CMAKE_MSVC_RUNTIME_CHECKS "")
         foreach(_flag_var CMAKE_C_FLAGS CMAKE_C_FLAGS_DEBUG)
             if(DEFINED ${_flag_var})
                 string(REGEX REPLACE "[/-]RTC[1csu]+" "" ${_flag_var} "${${_flag_var}}")
             endif()
         endforeach()
     elseif(NOT "${_cmn_effective_rtc}" STREQUAL "")
-        string(REGEX REPLACE "^/?RTC" "" _cmn_rtc_clean "${_cmn_effective_rtc}")
-        set(_CMN_RTC_FLAG "/RTC${_cmn_rtc_clean}")
+        set(_CMN_RTC_OVERRIDE_ACTIVE TRUE)
+        set(CMAKE_MSVC_RUNTIME_CHECKS "")
+        string(REGEX REPLACE "^/" "" _CMN_RTC_CLEAN "${_cmn_effective_rtc}")
+        string(REGEX REPLACE "^[Rr][Tt][Cc]" "" _CMN_RTC_CLEAN "${_CMN_RTC_CLEAN}")
+        set(_CMN_RTC_FLAG "/RTC${_CMN_RTC_CLEAN}")
         foreach(_flag_var CMAKE_C_FLAGS CMAKE_C_FLAGS_DEBUG)
             if(DEFINED ${_flag_var})
                 string(REGEX REPLACE "([/-]RTC[1csu]+|[/-]O(1|2|x|b1|b2)|[/-]GL)" "" ${_flag_var} "${${_flag_var}}")
@@ -215,6 +229,9 @@ elseif(_CMN_IS_GNU_FRONTEND)
         "-Wredundant-decls"
         "-Wnested-externs"
         "-Wdeclaration-after-statement"
+        "-Wvla"
+        "-Winit-self"
+        "-Wpointer-arith"
     )
     if(MINGW)
         target_compile_definitions(cmn_build_flags INTERFACE "__USE_MINGW_ANSI_STDIO=1")
@@ -272,8 +289,12 @@ function(cmn_apply_target_runtime_and_dirs target_name)
         if(POLICY CMP0141 AND NOT "${_CMN_MSVC_DEBUG_FORMAT}" STREQUAL "")
             set_property(TARGET "${target_name}" PROPERTY MSVC_DEBUG_INFORMATION_FORMAT "${_CMN_MSVC_DEBUG_FORMAT}")
         endif()
+        if(POLICY CMP0184 AND _CMN_RTC_OVERRIDE_ACTIVE)
+            set_property(TARGET "${target_name}" PROPERTY MSVC_RUNTIME_CHECKS "")
+        endif()
     endif()
     if(CMN_IS_TOP_LEVEL)
+        file(MAKE_DIRECTORY "${cmn_BINARY_DIR}/bin" "${cmn_BINARY_DIR}/lib")
         set_target_properties("${target_name}" PROPERTIES
             RUNTIME_OUTPUT_DIRECTORY "${cmn_BINARY_DIR}/bin"
             LIBRARY_OUTPUT_DIRECTORY "${cmn_BINARY_DIR}/lib"

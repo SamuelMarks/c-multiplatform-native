@@ -808,7 +808,13 @@ cmn_room_default_format_cell(const c_orm_table_meta_t *meta, const void *entity,
 
   if (col->type == C_ORM_TYPE_INT32) {
     int32_t v_i32 = 0;
+#if defined(_MSC_VER) && (_MSC_VER >= 1400)
+    if (memcpy_s(&v_i32, sizeof(int32_t), base, sizeof(int32_t)) != 0) {
+      return CMN_ERR_IO;
+    }
+#else
     memcpy(&v_i32, base, sizeof(int32_t));
+#endif
     return cmn_sprintf_s(out_buf, buf_cap, CMN_INT32_FMT, (int)v_i32);
   }
   if (col->type == C_ORM_TYPE_STRING) {

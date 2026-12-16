@@ -2,6 +2,19 @@
 #define CMN_WIN32_INTERNAL_H
 
 /* clang-format off */
+#ifndef _WIN32_WINNT
+#if defined(_MSC_VER) && (_MSC_VER < 1500)
+/** @brief Minimum Windows NT target version for legacy MSVC 2005 SDK headers. */
+#define _WIN32_WINNT 0x0501
+#else
+/** @brief Minimum Windows NT target version exposing modern Win32 APIs. */
+#define _WIN32_WINNT 0x0600
+#endif
+#endif
+#ifndef _WIN32_IE
+/** @brief Minimum Common Controls / Shell target version for Win32 headers. */
+#define _WIN32_IE 0x0600
+#endif
 #include "cmn_internal.h"
 #include "cmn/app.h"
 #include "cmn/widget.h"

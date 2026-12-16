@@ -57,12 +57,34 @@ endforeach()
 
 set(CFC_LTO ${_CMN_IPO_SUPPORTED} CACHE BOOL "" FORCE)
 set(C_ORM_LTO ${_CMN_IPO_SUPPORTED} CACHE BOOL "" FORCE)
-set(CFC_MSVC_RTC "${_cmn_effective_rtc}" CACHE STRING "" FORCE)
-if(NOT "${_cmn_effective_rtc}" STREQUAL "")
-    string(REGEX REPLACE "^/" "" _cmn_dep_rtc "${_cmn_effective_rtc}")
-    set(CFS_MSVC_RTC "${_cmn_dep_rtc}" CACHE STRING "" FORCE)
-    set(C89STRINGUTILS_MSVC_RTC "${_cmn_dep_rtc}" CACHE STRING "" FORCE)
-    unset(_cmn_dep_rtc)
+if(_CMN_RTC_OVERRIDE_ACTIVE)
+    if("${_CMN_RTC_CLEAN}" STREQUAL "")
+        foreach(_dep_rtc_var
+            CFC_MSVC_RTC
+            CFS_MSVC_RTC
+            C89STRINGUTILS_MSVC_RTC
+            C_ABSTRACT_HTTP_MSVC_RTC
+            C_ORM_MSVC_RTC)
+            set(${_dep_rtc_var} "OFF" CACHE STRING "" FORCE)
+        endforeach()
+        if(DEFINED CDD_MSVC_RTC)
+            set(CDD_MSVC_RTC "OFF")
+        endif()
+    else()
+        foreach(_dep_rtc_var
+            CFC_MSVC_RTC
+            CFS_MSVC_RTC
+            C89STRINGUTILS_MSVC_RTC
+            C_ABSTRACT_HTTP_MSVC_RTC)
+            set(${_dep_rtc_var} "RTC${_CMN_RTC_CLEAN}" CACHE STRING "" FORCE)
+        endforeach()
+        set(C_ORM_MSVC_RTC "${_CMN_RTC_CLEAN}" CACHE STRING "" FORCE)
+        if(DEFINED CDD_MSVC_RTC)
+            set(CDD_MSVC_RTC "RTC${_CMN_RTC_CLEAN}")
+        endif()
+    endif()
+else()
+    set(CFC_MSVC_RTC "${_cmn_effective_rtc}" CACHE STRING "" FORCE)
 endif()
 set(CFC_ENABLE_ASAN "${CMN_ENABLE_ASAN}" CACHE BOOL "" FORCE)
 set(CFC_ENABLE_UBSAN "${CMN_ENABLE_UBSAN}" CACHE BOOL "" FORCE)
@@ -262,6 +284,7 @@ function(cmn_configure_dep_target target_name)
     endif()
 
     if(WIN32 AND CMN_IS_TOP_LEVEL)
+        file(MAKE_DIRECTORY "${cmn_BINARY_DIR}/bin" "${cmn_BINARY_DIR}/lib")
         set_target_properties("${_real_tgt}" PROPERTIES
             RUNTIME_OUTPUT_DIRECTORY "${cmn_BINARY_DIR}/bin"
             LIBRARY_OUTPUT_DIRECTORY "${cmn_BINARY_DIR}/lib"
@@ -275,6 +298,9 @@ function(cmn_configure_dep_target target_name)
         endif()
         if(POLICY CMP0141 AND NOT "${_CMN_MSVC_DEBUG_FORMAT}" STREQUAL "")
             set_property(TARGET "${_real_tgt}" PROPERTY MSVC_DEBUG_INFORMATION_FORMAT "${_CMN_MSVC_DEBUG_FORMAT}")
+        endif()
+        if(POLICY CMP0184 AND _CMN_RTC_OVERRIDE_ACTIVE)
+            set_property(TARGET "${_real_tgt}" PROPERTY MSVC_RUNTIME_CHECKS "")
         endif()
         if(CMAKE_HOST_UNIX AND _dep_type MATCHES "^(SHARED_LIBRARY|MODULE_LIBRARY|EXECUTABLE)$")
             target_link_options("${_real_tgt}" PRIVATE "/MANIFEST:NO" "/INCREMENTAL:NO")

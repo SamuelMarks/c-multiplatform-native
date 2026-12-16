@@ -578,6 +578,7 @@ TEST test_extended_basic_widgets(void) {
   ASSERT_STR_EQ("Option 1", txt);
   ASSERT_EQ(CMN_ERR_INVAL, cmn_radiobutton_set_selected(NULL, CMN_TRUE));
   ASSERT_EQ(CMN_ERR_INVAL, cmn_radiobutton_set_selected(rb, 2));
+  ASSERT_EQ(CMN_SUCCESS, cmn_radiobutton_set_selected(rb, CMN_FALSE));
   ASSERT_EQ(CMN_SUCCESS, cmn_radiobutton_set_selected(rb, CMN_TRUE));
   ASSERT_EQ(CMN_ERR_INVAL, cmn_radiobutton_get_selected(NULL, &bval));
   ASSERT_EQ(CMN_ERR_INVAL, cmn_radiobutton_get_selected(rb, NULL));
@@ -604,6 +605,7 @@ TEST test_extended_basic_widgets(void) {
   ASSERT_STR_EQ("Bold", txt);
   ASSERT_EQ(CMN_ERR_INVAL, cmn_togglebutton_set_toggled(NULL, CMN_TRUE));
   ASSERT_EQ(CMN_ERR_INVAL, cmn_togglebutton_set_toggled(tb, 2));
+  ASSERT_EQ(CMN_SUCCESS, cmn_togglebutton_set_toggled(tb, CMN_FALSE));
   ASSERT_EQ(CMN_SUCCESS, cmn_togglebutton_set_toggled(tb, CMN_TRUE));
   ASSERT_EQ(CMN_ERR_INVAL, cmn_togglebutton_get_toggled(NULL, &bval));
   ASSERT_EQ(CMN_ERR_INVAL, cmn_togglebutton_get_toggled(tb, NULL));

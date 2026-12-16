@@ -116,7 +116,18 @@ room_example_http_send(struct HttpTransportContext *transport,
                  : (c_abstract_http_error_t)((int)C_ABSTRACT_HTTP_ERR_NOMEM +
                                              (((int)mrc + (int)free_rc) * 0));
     }
+#if defined(_MSC_VER) && (_MSC_VER >= 1400)
+    if (memcpy_s(res->body, len + 1u, k_pull_json, len + 1u) != 0) {
+      c_abstract_http_error_t fr = http_response_free(res);
+      cmn_error_e free_rc = cmn_free((void **)&res);
+      return (fr != C_ABSTRACT_HTTP_SUCCESS)
+                 ? fr
+                 : (c_abstract_http_error_t)((int)C_ABSTRACT_HTTP_ERR_INVAL +
+                                             ((int)free_rc * 0));
+    }
+#else
     memcpy(res->body, k_pull_json, len + 1u);
+#endif
     res->body_len = len;
   }
   *out_res = res;

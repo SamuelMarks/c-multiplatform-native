@@ -12,113 +12,51 @@
  * thread dispatcher bridging.
  */
 
-/**
- * @brief Computes the integer `cmn_error_e` value corresponding to `cfc_err`.
- * @param cfc_err Status code returned by `c-frontend-core`.
- * @return Mapped integer `cmn_error_e` code.
- */
-static int calc_map_cfc_error(cfc_error_e cfc_err) {
-  switch (cfc_err) {
-  case CFC_OK:
-    return (int)CMN_SUCCESS;
-  case CFC_ERR_NOMEM:
-    return (int)CMN_ERR_NOMEM;
-  case CFC_ERR_INVAL:
-    return (int)CMN_ERR_INVAL;
-  case CFC_ERR_NOT_FOUND:
-    return (int)CMN_ERR_NOT_FOUND;
-  case CFC_ERR_IO:
-    return (int)CMN_ERR_IO;
-  case CFC_ERR_DB:
-    return (int)CMN_ERR_DB;
-  case CFC_ERR_NETWORK:
-    return (int)CMN_ERR_NETWORK;
-  case CFC_ERR_HTTP_STATUS:
-    return (int)CMN_ERR_HTTP_STATUS;
-  case CFC_ERR_AUTH:
-    return (int)CMN_ERR_AUTH;
-  case CFC_ERR_CONFLICT:
-    return (int)CMN_ERR_CONFLICT;
-  case CFC_ERR_VALIDATION:
-    return (int)CMN_ERR_VALIDATION;
-  case CFC_ERR_PARSE:
-    return (int)CMN_ERR_PARSE;
-  case CFC_ERR_OVERFLOW:
-    return (int)CMN_ERR_OVERFLOW;
-  case CFC_ERR_EMPTY_STACK:
-    return (int)CMN_ERR_EMPTY_STACK;
-  case CFC_ERR_CYCLE:
-    return (int)CMN_ERR_CYCLE;
-  case CFC_ERR_GUARD_BLOCKED:
-    return (int)CMN_ERR_GUARD_BLOCKED;
-  case CFC_ERR_REDIRECT_LOOP:
-    return (int)CMN_ERR_REDIRECT_LOOP;
-  case CFC_ERR_CANCELLED:
-    return (int)CMN_ERR_CANCELLED;
-  case CFC_ERR_SYNC:
-    return (int)CMN_ERR_SYNC;
-  case CFC_ERR_CRYPTO:
-    return (int)CMN_ERR_CRYPTO;
-  case CFC_ERR_UNSUPPORTED:
-    return (int)CMN_ERR_UNSUPPORTED;
-  default:
-    return (int)CMN_ERR_IO;
-  }
-}
+/** @brief Lookup table mapping `cfc_error_e` (`0..20`) to `cmn_error_e`. */
+static const cmn_error_e k_cfc_to_cmn_map[] = {CMN_SUCCESS,
+                                               CMN_ERR_NOMEM,
+                                               CMN_ERR_INVAL,
+                                               CMN_ERR_NOT_FOUND,
+                                               CMN_ERR_IO,
+                                               CMN_ERR_DB,
+                                               CMN_ERR_NETWORK,
+                                               CMN_ERR_HTTP_STATUS,
+                                               CMN_ERR_AUTH,
+                                               CMN_ERR_CONFLICT,
+                                               CMN_ERR_VALIDATION,
+                                               CMN_ERR_PARSE,
+                                               CMN_ERR_OVERFLOW,
+                                               CMN_ERR_EMPTY_STACK,
+                                               CMN_ERR_CYCLE,
+                                               CMN_ERR_GUARD_BLOCKED,
+                                               CMN_ERR_REDIRECT_LOOP,
+                                               CMN_ERR_CANCELLED,
+                                               CMN_ERR_SYNC,
+                                               CMN_ERR_CRYPTO,
+                                               CMN_ERR_UNSUPPORTED};
 
-/**
- * @brief Computes the integer `cfc_error_e` value corresponding to `cmn_err`.
- * @param cmn_err Status code from `cmn`.
- * @return Mapped integer `cfc_error_e` code.
- */
-static int calc_map_to_cfc_error(cmn_error_e cmn_err) {
-  switch (cmn_err) {
-  case CMN_SUCCESS:
-    return (int)CFC_OK;
-  case CMN_ERR_NOMEM:
-    return (int)CFC_ERR_NOMEM;
-  case CMN_ERR_INVAL:
-    return (int)CFC_ERR_INVAL;
-  case CMN_ERR_NOT_FOUND:
-    return (int)CFC_ERR_NOT_FOUND;
-  case CMN_ERR_IO:
-    return (int)CFC_ERR_IO;
-  case CMN_ERR_DB:
-    return (int)CFC_ERR_DB;
-  case CMN_ERR_NETWORK:
-    return (int)CFC_ERR_NETWORK;
-  case CMN_ERR_HTTP_STATUS:
-    return (int)CFC_ERR_HTTP_STATUS;
-  case CMN_ERR_AUTH:
-    return (int)CFC_ERR_AUTH;
-  case CMN_ERR_CONFLICT:
-    return (int)CFC_ERR_CONFLICT;
-  case CMN_ERR_VALIDATION:
-    return (int)CFC_ERR_VALIDATION;
-  case CMN_ERR_PARSE:
-    return (int)CFC_ERR_PARSE;
-  case CMN_ERR_OVERFLOW:
-    return (int)CFC_ERR_OVERFLOW;
-  case CMN_ERR_EMPTY_STACK:
-    return (int)CFC_ERR_EMPTY_STACK;
-  case CMN_ERR_CYCLE:
-    return (int)CFC_ERR_CYCLE;
-  case CMN_ERR_GUARD_BLOCKED:
-    return (int)CFC_ERR_GUARD_BLOCKED;
-  case CMN_ERR_REDIRECT_LOOP:
-    return (int)CFC_ERR_REDIRECT_LOOP;
-  case CMN_ERR_CANCELLED:
-    return (int)CFC_ERR_CANCELLED;
-  case CMN_ERR_SYNC:
-    return (int)CFC_ERR_SYNC;
-  case CMN_ERR_CRYPTO:
-    return (int)CFC_ERR_CRYPTO;
-  case CMN_ERR_UNSUPPORTED:
-    return (int)CFC_ERR_UNSUPPORTED;
-  default:
-    return (int)CFC_ERR_IO;
-  }
-}
+/** @brief Lookup table mapping `cmn_error_e` (`0..20`) to `cfc_error_e`. */
+static const cfc_error_e k_cmn_to_cfc_map[] = {CFC_OK,
+                                               CFC_ERR_NOMEM,
+                                               CFC_ERR_INVAL,
+                                               CFC_ERR_NOT_FOUND,
+                                               CFC_ERR_IO,
+                                               CFC_ERR_DB,
+                                               CFC_ERR_NETWORK,
+                                               CFC_ERR_HTTP_STATUS,
+                                               CFC_ERR_AUTH,
+                                               CFC_ERR_CONFLICT,
+                                               CFC_ERR_VALIDATION,
+                                               CFC_ERR_PARSE,
+                                               CFC_ERR_OVERFLOW,
+                                               CFC_ERR_EMPTY_STACK,
+                                               CFC_ERR_CYCLE,
+                                               CFC_ERR_GUARD_BLOCKED,
+                                               CFC_ERR_REDIRECT_LOOP,
+                                               CFC_ERR_CANCELLED,
+                                               CFC_ERR_SYNC,
+                                               CFC_ERR_CRYPTO,
+                                               CFC_ERR_UNSUPPORTED};
 
 /**
  * @brief Directly maps a `cfc_error_e` enumerator to `cmn_error_e` for inline
@@ -127,7 +65,12 @@ static int calc_map_to_cfc_error(cmn_error_e cmn_err) {
  * @return Corresponding `cmn_error_e` enumerator.
  */
 cmn_error_e cmn_error_map_cfc(cfc_error_e cfc_err) {
-  return (cmn_error_e)calc_map_cfc_error(cfc_err);
+  int idx = (int)cfc_err;
+  if (idx < 0 ||
+      (size_t)idx >= (sizeof(k_cfc_to_cmn_map) / sizeof(k_cfc_to_cmn_map[0]))) {
+    return CMN_ERR_IO;
+  }
+  return k_cfc_to_cmn_map[idx];
 }
 
 /**
@@ -137,7 +80,12 @@ cmn_error_e cmn_error_map_cfc(cfc_error_e cfc_err) {
  * @return Corresponding `cfc_error_e` enumerator.
  */
 cfc_error_e cmn_error_map_to_cfc(cmn_error_e cmn_err) {
-  return (cfc_error_e)calc_map_to_cfc_error(cmn_err);
+  int idx = (int)cmn_err;
+  if (idx < 0 ||
+      (size_t)idx >= (sizeof(k_cmn_to_cfc_map) / sizeof(k_cmn_to_cfc_map[0]))) {
+    return CFC_ERR_IO;
+  }
+  return k_cmn_to_cfc_map[idx];
 }
 
 /**
@@ -161,11 +109,15 @@ cmn_error_e cmn_error_combine(cmn_error_e primary_err,
  * is NULL.
  */
 cmn_error_e cmn_error_from_cfc(cfc_error_e cfc_err, cmn_error_e *out_err) {
+  int idx = (int)cfc_err;
   if (out_err == NULL) {
     return CMN_ERR_INVAL;
   }
 
-  *out_err = (cmn_error_e)calc_map_cfc_error(cfc_err);
+  *out_err = (idx >= 0 && (size_t)idx < (sizeof(k_cfc_to_cmn_map) /
+                                         sizeof(k_cfc_to_cmn_map[0])))
+                 ? k_cfc_to_cmn_map[idx]
+                 : CMN_ERR_IO;
   return CMN_SUCCESS;
 }
 
@@ -178,11 +130,15 @@ cmn_error_e cmn_error_from_cfc(cfc_error_e cfc_err, cmn_error_e *out_err) {
  * `out_cfc_err` is NULL.
  */
 cmn_error_e cmn_error_to_cfc(cmn_error_e cmn_err, cfc_error_e *out_cfc_err) {
+  int idx = (int)cmn_err;
   if (out_cfc_err == NULL) {
     return CMN_ERR_INVAL;
   }
 
-  *out_cfc_err = (cfc_error_e)calc_map_to_cfc_error(cmn_err);
+  *out_cfc_err = (idx >= 0 && (size_t)idx < (sizeof(k_cmn_to_cfc_map) /
+                                             sizeof(k_cmn_to_cfc_map[0])))
+                     ? k_cmn_to_cfc_map[idx]
+                     : CFC_ERR_IO;
   return CMN_SUCCESS;
 }
 

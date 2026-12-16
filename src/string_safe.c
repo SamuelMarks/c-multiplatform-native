@@ -89,6 +89,10 @@ cmn_error_e cmn_strdup(const char *src, char **out_str) {
   return cmn_error_map_cfc(cfc_strdup(NULL, src, out_str));
 }
 
+#ifdef cmn_sprintf_s
+#undef cmn_sprintf_s
+#endif
+
 /**
  * @brief Safely formats and writes data to a string buffer.
  * @param dest Destination buffer.

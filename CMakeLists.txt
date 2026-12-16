@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.15...4.0)
 
-foreach(_cmn_pol CMP0069 CMP0076 CMP0077 CMP0091 CMP0092 CMP0126 CMP0135 CMP0141)
+foreach(_cmn_pol CMP0069 CMP0076 CMP0077 CMP0091 CMP0092 CMP0126 CMP0135 CMP0141 CMP0184)
     if(POLICY ${_cmn_pol})
         cmake_policy(SET ${_cmn_pol} NEW)
     endif()

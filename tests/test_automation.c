@@ -143,7 +143,7 @@ TEST test_automation_capture_screenshot(void) {
                             win, "/nonexistent_dir_xyz/a.png"));
 
   ASSERT_EQ(CMN_SUCCESS, cmn_automation_capture_screenshot(win, out_path));
-#if defined(_MSC_VER)
+#if defined(_MSC_VER) && (_MSC_VER >= 1400)
   ASSERT_EQ(0, fopen_s(&fp, out_path, "rb"));
 #else
   fp = fopen(out_path, "rb");

@@ -24,13 +24,15 @@
  */
 
 /**
- * @brief Preserves the first non-zero error code between `prev` and `next`.
+ * @brief Preserves the first non-success `cmn_error_e` between `prev` and
+ * `next`.
  * @param prev Previous error status.
  * @param next New operation error status.
- * @return `prev` if non-zero, otherwise `next`.
+ * @return `prev` if non-success, otherwise `next`.
  */
-static int calc_acc_err(int prev, int next) {
-  return (prev != 0) ? prev : next;
+static CMN_NO_DISCARD cmn_error_e combine_teardown_destroy(cmn_error_e prev,
+                                                           cmn_error_e next) {
+  return (prev != CMN_SUCCESS) ? prev : next;
 }
 
 /**
@@ -86,7 +88,7 @@ cmn_error_e cmn_screenshot_capture_buttons_scene(const char *filepath) {
   cmn_edges_t pad = {20, 24, 20, 24};
   int clicks = 0;
   char status_buf[128];
-  int clean_acc = 0;
+  cmn_error_e clean_acc = CMN_SUCCESS;
   cmn_rect_t r_hdr = {0, 0, 432, 26};
   cmn_rect_t r_row = {0, 0, 432, 36};
   cmn_rect_t r_btn = {0, 0, 160, 32};
@@ -362,37 +364,43 @@ cmn_error_e cmn_screenshot_capture_buttons_scene(const char *filepath) {
 
 cleanup:
   if (lbl_status != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_label_destroy(&lbl_status));
+    clean_acc =
+        combine_teardown_destroy(clean_acc, cmn_label_destroy(&lbl_status));
   }
   if (btn_counter != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_button_destroy(&btn_counter));
+    clean_acc =
+        combine_teardown_destroy(clean_acc, cmn_button_destroy(&btn_counter));
   }
   if (btn_secondary != NULL) {
     clean_acc =
-        calc_acc_err(clean_acc, (int)cmn_button_destroy(&btn_secondary));
+        combine_teardown_destroy(clean_acc, cmn_button_destroy(&btn_secondary));
   }
   if (btn_primary != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_button_destroy(&btn_primary));
+    clean_acc =
+        combine_teardown_destroy(clean_acc, cmn_button_destroy(&btn_primary));
   }
   if (lbl_header != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_label_destroy(&lbl_header));
+    clean_acc =
+        combine_teardown_destroy(clean_acc, cmn_label_destroy(&lbl_header));
   }
   if (row_flex != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_flex_destroy(&row_flex));
+    clean_acc =
+        combine_teardown_destroy(clean_acc, cmn_flex_destroy(&row_flex));
   }
   if (root_flex != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_flex_destroy(&root_flex));
+    clean_acc =
+        combine_teardown_destroy(clean_acc, cmn_flex_destroy(&root_flex));
   }
   if (win != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_window_destroy(&win));
+    clean_acc = combine_teardown_destroy(clean_acc, cmn_window_destroy(&win));
   }
   if (app != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_app_destroy(&app));
+    clean_acc = combine_teardown_destroy(clean_acc, cmn_app_destroy(&app));
   }
   if (rc != CMN_SUCCESS) {
     return rc;
   }
-  return (cmn_error_e)clean_acc;
+  return clean_acc;
 }
 
 /**
@@ -412,7 +420,7 @@ cmn_error_e cmn_screenshot_capture_inputs_scene(const char *filepath) {
   cmn_textview_t *tv_log = NULL;
   cmn_grid_track_t col_track;
   cmn_edges_t pad = {20, 24, 20, 24};
-  int clean_acc = 0;
+  cmn_error_e clean_acc = CMN_SUCCESS;
   cmn_grid_track_t row_tracks[4];
   char log_line[128];
   cmn_error_e rc;
@@ -609,30 +617,34 @@ cmn_error_e cmn_screenshot_capture_inputs_scene(const char *filepath) {
 
 cleanup:
   if (tv_log != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_textview_destroy(&tv_log));
+    clean_acc =
+        combine_teardown_destroy(clean_acc, cmn_textview_destroy(&tv_log));
   }
   if (lbl_log != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_label_destroy(&lbl_log));
+    clean_acc =
+        combine_teardown_destroy(clean_acc, cmn_label_destroy(&lbl_log));
   }
   if (tb_query != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_textbox_destroy(&tb_query));
+    clean_acc =
+        combine_teardown_destroy(clean_acc, cmn_textbox_destroy(&tb_query));
   }
   if (lbl_search != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_label_destroy(&lbl_search));
+    clean_acc =
+        combine_teardown_destroy(clean_acc, cmn_label_destroy(&lbl_search));
   }
   if (grid != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_grid_destroy(&grid));
+    clean_acc = combine_teardown_destroy(clean_acc, cmn_grid_destroy(&grid));
   }
   if (win != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_window_destroy(&win));
+    clean_acc = combine_teardown_destroy(clean_acc, cmn_window_destroy(&win));
   }
   if (app != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_app_destroy(&app));
+    clean_acc = combine_teardown_destroy(clean_acc, cmn_app_destroy(&app));
   }
   if (rc != CMN_SUCCESS) {
     return rc;
   }
-  return (cmn_error_e)clean_acc;
+  return clean_acc;
 }
 
 /**
@@ -678,7 +690,7 @@ cmn_error_e cmn_screenshot_capture_hello_world_scene(const char *filepath) {
   cmn_edges_t pad = {16, 20, 16, 20};
   cmn_flex_item_style_t tv_style;
   struct hello_scene_ctx_s ctx;
-  int clean_acc = 0;
+  cmn_error_e clean_acc = CMN_SUCCESS;
   cmn_rect_t r_lbl = {0, 0, 400, 26};
   cmn_rect_t r_btn = {0, 0, 160, 32};
   cmn_rect_t r_tv = {0, 0, 400, 160};
@@ -861,27 +873,27 @@ cmn_error_e cmn_screenshot_capture_hello_world_scene(const char *filepath) {
 
 cleanup:
   if (tv != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_textview_destroy(&tv));
+    clean_acc = combine_teardown_destroy(clean_acc, cmn_textview_destroy(&tv));
   }
   if (btn != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_button_destroy(&btn));
+    clean_acc = combine_teardown_destroy(clean_acc, cmn_button_destroy(&btn));
   }
   if (lbl != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_label_destroy(&lbl));
+    clean_acc = combine_teardown_destroy(clean_acc, cmn_label_destroy(&lbl));
   }
   if (flex != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_flex_destroy(&flex));
+    clean_acc = combine_teardown_destroy(clean_acc, cmn_flex_destroy(&flex));
   }
   if (win != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_window_destroy(&win));
+    clean_acc = combine_teardown_destroy(clean_acc, cmn_window_destroy(&win));
   }
   if (app != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_app_destroy(&app));
+    clean_acc = combine_teardown_destroy(clean_acc, cmn_app_destroy(&app));
   }
   if (rc != CMN_SUCCESS) {
     return rc;
   }
-  return (cmn_error_e)clean_acc;
+  return clean_acc;
 }
 
 /**
@@ -919,7 +931,7 @@ cmn_error_e cmn_screenshot_capture_password_flow_scene(const char *filepath) {
   cmn_button_t *btn_submit = NULL;
   cmn_edges_t pad = {20, 24, 20, 24};
   int is_valid = 0;
-  int clean_acc = 0;
+  cmn_error_e clean_acc = CMN_SUCCESS;
   cmn_grid_track_t row_tracks[6];
   cmn_grid_item_style_t btn_gs;
   cmn_rect_t r_btn = {0, 0, 180, 34};
@@ -1158,39 +1170,45 @@ cmn_error_e cmn_screenshot_capture_password_flow_scene(const char *filepath) {
 
 cleanup:
   if (btn_submit != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_button_destroy(&btn_submit));
+    clean_acc =
+        combine_teardown_destroy(clean_acc, cmn_button_destroy(&btn_submit));
   }
   if (lbl_status != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_label_destroy(&lbl_status));
+    clean_acc =
+        combine_teardown_destroy(clean_acc, cmn_label_destroy(&lbl_status));
   }
   if (tb_pass != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_textbox_destroy(&tb_pass));
+    clean_acc =
+        combine_teardown_destroy(clean_acc, cmn_textbox_destroy(&tb_pass));
   }
   if (lbl_pass != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_label_destroy(&lbl_pass));
+    clean_acc =
+        combine_teardown_destroy(clean_acc, cmn_label_destroy(&lbl_pass));
   }
   if (tb_user != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_textbox_destroy(&tb_user));
+    clean_acc =
+        combine_teardown_destroy(clean_acc, cmn_textbox_destroy(&tb_user));
   }
   if (lbl_user != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_label_destroy(&lbl_user));
+    clean_acc =
+        combine_teardown_destroy(clean_acc, cmn_label_destroy(&lbl_user));
   }
   if (form != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_form_destroy(&form));
+    clean_acc = combine_teardown_destroy(clean_acc, cmn_form_destroy(&form));
   }
   if (grid != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_grid_destroy(&grid));
+    clean_acc = combine_teardown_destroy(clean_acc, cmn_grid_destroy(&grid));
   }
   if (win != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_window_destroy(&win));
+    clean_acc = combine_teardown_destroy(clean_acc, cmn_window_destroy(&win));
   }
   if (app != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_app_destroy(&app));
+    clean_acc = combine_teardown_destroy(clean_acc, cmn_app_destroy(&app));
   }
   if (rc != CMN_SUCCESS) {
     return rc;
   }
-  return (cmn_error_e)clean_acc;
+  return clean_acc;
 }
 
 /** @brief Canonical base names for all 24 visual widget and app scenes. */
@@ -1232,7 +1250,7 @@ cmn_error_e cmn_screenshot_capture_scene(int scene_id, const char *filepath) {
   cmn_edges_t pad = {20, 24, 20, 24};
   cmn_rect_t r_hdr = {0, 0, 432, 26};
   cmn_rect_t r_sub = {0, 0, 432, 24};
-  int clean_acc = 0;
+  cmn_error_e clean_acc = CMN_SUCCESS;
   cmn_error_e rc;
 
   if (scene_id < 0 || scene_id >= CMN_SCREENSHOT_SCENE_COUNT ||
@@ -1420,10 +1438,10 @@ cmn_error_e cmn_screenshot_capture_scene(int scene_id, const char *filepath) {
     }
   case_cleanup_1:
     if (l2 != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_label_destroy(&l2));
+      clean_acc = combine_teardown_destroy(clean_acc, cmn_label_destroy(&l2));
     }
     if (l1 != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_label_destroy(&l1));
+      clean_acc = combine_teardown_destroy(clean_acc, cmn_label_destroy(&l1));
     }
     if (rc != CMN_SUCCESS) {
       goto cleanup;
@@ -1539,10 +1557,12 @@ cmn_error_e cmn_screenshot_capture_scene(int scene_id, const char *filepath) {
     }
   case_cleanup_2:
     if (tb2 != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_textbox_destroy(&tb2));
+      clean_acc =
+          combine_teardown_destroy(clean_acc, cmn_textbox_destroy(&tb2));
     }
     if (tb1 != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_textbox_destroy(&tb1));
+      clean_acc =
+          combine_teardown_destroy(clean_acc, cmn_textbox_destroy(&tb1));
     }
     if (rc != CMN_SUCCESS) {
       goto cleanup;
@@ -1620,7 +1640,8 @@ cmn_error_e cmn_screenshot_capture_scene(int scene_id, const char *filepath) {
     }
   case_cleanup_3:
     if (tv != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_textview_destroy(&tv));
+      clean_acc =
+          combine_teardown_destroy(clean_acc, cmn_textview_destroy(&tv));
     }
     if (rc != CMN_SUCCESS) {
       goto cleanup;
@@ -1761,13 +1782,16 @@ cmn_error_e cmn_screenshot_capture_scene(int scene_id, const char *filepath) {
     }
   case_cleanup_4:
     if (cb3 != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_checkbox_destroy(&cb3));
+      clean_acc =
+          combine_teardown_destroy(clean_acc, cmn_checkbox_destroy(&cb3));
     }
     if (cb2 != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_checkbox_destroy(&cb2));
+      clean_acc =
+          combine_teardown_destroy(clean_acc, cmn_checkbox_destroy(&cb2));
     }
     if (cb1 != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_checkbox_destroy(&cb1));
+      clean_acc =
+          combine_teardown_destroy(clean_acc, cmn_checkbox_destroy(&cb1));
     }
     if (rc != CMN_SUCCESS) {
       goto cleanup;
@@ -1907,13 +1931,16 @@ cmn_error_e cmn_screenshot_capture_scene(int scene_id, const char *filepath) {
     }
   case_cleanup_5:
     if (rb3 != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_radiobutton_destroy(&rb3));
+      clean_acc =
+          combine_teardown_destroy(clean_acc, cmn_radiobutton_destroy(&rb3));
     }
     if (rb2 != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_radiobutton_destroy(&rb2));
+      clean_acc =
+          combine_teardown_destroy(clean_acc, cmn_radiobutton_destroy(&rb2));
     }
     if (rb1 != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_radiobutton_destroy(&rb1));
+      clean_acc =
+          combine_teardown_destroy(clean_acc, cmn_radiobutton_destroy(&rb1));
     }
     if (rc != CMN_SUCCESS) {
       goto cleanup;
@@ -2023,10 +2050,12 @@ cmn_error_e cmn_screenshot_capture_scene(int scene_id, const char *filepath) {
     }
   case_cleanup_6:
     if (tb2 != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_togglebutton_destroy(&tb2));
+      clean_acc =
+          combine_teardown_destroy(clean_acc, cmn_togglebutton_destroy(&tb2));
     }
     if (tb1 != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_togglebutton_destroy(&tb1));
+      clean_acc =
+          combine_teardown_destroy(clean_acc, cmn_togglebutton_destroy(&tb1));
     }
     if (rc != CMN_SUCCESS) {
       goto cleanup;
@@ -2123,10 +2152,10 @@ cmn_error_e cmn_screenshot_capture_scene(int scene_id, const char *filepath) {
     }
   case_cleanup_7:
     if (ln2 != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_line_destroy(&ln2));
+      clean_acc = combine_teardown_destroy(clean_acc, cmn_line_destroy(&ln2));
     }
     if (ln1 != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_line_destroy(&ln1));
+      clean_acc = combine_teardown_destroy(clean_acc, cmn_line_destroy(&ln1));
     }
     if (rc != CMN_SUCCESS) {
       goto cleanup;
@@ -2242,10 +2271,10 @@ cmn_error_e cmn_screenshot_capture_scene(int scene_id, const char *filepath) {
     }
   case_cleanup_8:
     if (sl2 != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_slider_destroy(&sl2));
+      clean_acc = combine_teardown_destroy(clean_acc, cmn_slider_destroy(&sl2));
     }
     if (sl1 != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_slider_destroy(&sl1));
+      clean_acc = combine_teardown_destroy(clean_acc, cmn_slider_destroy(&sl1));
     }
     if (rc != CMN_SUCCESS) {
       goto cleanup;
@@ -2355,10 +2384,12 @@ cmn_error_e cmn_screenshot_capture_scene(int scene_id, const char *filepath) {
     }
   case_cleanup_9:
     if (pr2 != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_progress_destroy(&pr2));
+      clean_acc =
+          combine_teardown_destroy(clean_acc, cmn_progress_destroy(&pr2));
     }
     if (pr1 != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_progress_destroy(&pr1));
+      clean_acc =
+          combine_teardown_destroy(clean_acc, cmn_progress_destroy(&pr1));
     }
     if (rc != CMN_SUCCESS) {
       goto cleanup;
@@ -2515,13 +2546,14 @@ cmn_error_e cmn_screenshot_capture_scene(int scene_id, const char *filepath) {
     }
   case_cleanup_10:
     if (ud != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_updown_destroy(&ud));
+      clean_acc = combine_teardown_destroy(clean_acc, cmn_updown_destroy(&ud));
     }
     if (tb_val != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_textbox_destroy(&tb_val));
+      clean_acc =
+          combine_teardown_destroy(clean_acc, cmn_textbox_destroy(&tb_val));
     }
     if (row != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_flex_destroy(&row));
+      clean_acc = combine_teardown_destroy(clean_acc, cmn_flex_destroy(&row));
     }
     if (rc != CMN_SUCCESS) {
       goto cleanup;
@@ -2630,7 +2662,7 @@ cmn_error_e cmn_screenshot_capture_scene(int scene_id, const char *filepath) {
     }
   case_cleanup_11:
     if (pu != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_popup_destroy(&pu));
+      clean_acc = combine_teardown_destroy(clean_acc, cmn_popup_destroy(&pu));
     }
     if (rc != CMN_SUCCESS) {
       goto cleanup;
@@ -2727,7 +2759,7 @@ cmn_error_e cmn_screenshot_capture_scene(int scene_id, const char *filepath) {
     }
   case_cleanup_12:
     if (co != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_combo_destroy(&co));
+      clean_acc = combine_teardown_destroy(clean_acc, cmn_combo_destroy(&co));
     }
     if (rc != CMN_SUCCESS) {
       goto cleanup;
@@ -2851,7 +2883,7 @@ cmn_error_e cmn_screenshot_capture_scene(int scene_id, const char *filepath) {
     }
   case_cleanup_13:
     if (lb != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_listbox_destroy(&lb));
+      clean_acc = combine_teardown_destroy(clean_acc, cmn_listbox_destroy(&lb));
     }
     if (rc != CMN_SUCCESS) {
       goto cleanup;
@@ -2937,7 +2969,8 @@ cmn_error_e cmn_screenshot_capture_scene(int scene_id, const char *filepath) {
     }
   case_cleanup_14:
     if (iv != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_imageview_destroy(&iv));
+      clean_acc =
+          combine_teardown_destroy(clean_acc, cmn_imageview_destroy(&iv));
     }
     if (rc != CMN_SUCCESS) {
       goto cleanup;
@@ -3088,7 +3121,8 @@ cmn_error_e cmn_screenshot_capture_scene(int scene_id, const char *filepath) {
     }
   case_cleanup_15:
     if (tbl != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_tableview_destroy(&tbl));
+      clean_acc =
+          combine_teardown_destroy(clean_acc, cmn_tableview_destroy(&tbl));
     }
     if (rc != CMN_SUCCESS) {
       goto cleanup;
@@ -3168,7 +3202,7 @@ cmn_error_e cmn_screenshot_capture_scene(int scene_id, const char *filepath) {
     }
   case_cleanup_16:
     if (cv != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_view_destroy(&cv));
+      clean_acc = combine_teardown_destroy(clean_acc, cmn_view_destroy(&cv));
     }
     if (rc != CMN_SUCCESS) {
       goto cleanup;
@@ -3250,7 +3284,7 @@ cmn_error_e cmn_screenshot_capture_scene(int scene_id, const char *filepath) {
     }
   case_cleanup_17:
     if (wv != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_webview_destroy(&wv));
+      clean_acc = combine_teardown_destroy(clean_acc, cmn_webview_destroy(&wv));
     }
     if (rc != CMN_SUCCESS) {
       goto cleanup;
@@ -3331,7 +3365,7 @@ cmn_error_e cmn_screenshot_capture_scene(int scene_id, const char *filepath) {
     }
   case_cleanup_18:
     if (pnl != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_panel_destroy(&pnl));
+      clean_acc = combine_teardown_destroy(clean_acc, cmn_panel_destroy(&pnl));
     }
     if (rc != CMN_SUCCESS) {
       goto cleanup;
@@ -3447,13 +3481,15 @@ cmn_error_e cmn_screenshot_capture_scene(int scene_id, const char *filepath) {
     }
   case_cleanup_19:
     if (tabs != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_tabs_destroy(&tabs));
+      clean_acc = combine_teardown_destroy(clean_acc, cmn_tabs_destroy(&tabs));
     }
     if (page1 != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_label_destroy(&page1));
+      clean_acc =
+          combine_teardown_destroy(clean_acc, cmn_label_destroy(&page1));
     }
     if (page0 != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_label_destroy(&page0));
+      clean_acc =
+          combine_teardown_destroy(clean_acc, cmn_label_destroy(&page0));
     }
     if (rc != CMN_SUCCESS) {
       goto cleanup;
@@ -3559,14 +3595,16 @@ cmn_error_e cmn_screenshot_capture_scene(int scene_id, const char *filepath) {
     }
   case_cleanup_20:
     if (sv != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_splitview_destroy(&sv));
+      clean_acc =
+          combine_teardown_destroy(clean_acc, cmn_splitview_destroy(&sv));
     }
     if (right_pane != NULL) {
-      clean_acc =
-          calc_acc_err(clean_acc, (int)cmn_textview_destroy(&right_pane));
+      clean_acc = combine_teardown_destroy(clean_acc,
+                                           cmn_textview_destroy(&right_pane));
     }
     if (left_pane != NULL) {
-      clean_acc = calc_acc_err(clean_acc, (int)cmn_textbox_destroy(&left_pane));
+      clean_acc =
+          combine_teardown_destroy(clean_acc, cmn_textbox_destroy(&left_pane));
     }
     if (rc != CMN_SUCCESS) {
       goto cleanup;
@@ -3577,24 +3615,26 @@ cmn_error_e cmn_screenshot_capture_scene(int scene_id, const char *filepath) {
 
 cleanup:
   if (lbl_sub != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_label_destroy(&lbl_sub));
+    clean_acc =
+        combine_teardown_destroy(clean_acc, cmn_label_destroy(&lbl_sub));
   }
   if (lbl_hdr != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_label_destroy(&lbl_hdr));
+    clean_acc =
+        combine_teardown_destroy(clean_acc, cmn_label_destroy(&lbl_hdr));
   }
   if (flex != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_flex_destroy(&flex));
+    clean_acc = combine_teardown_destroy(clean_acc, cmn_flex_destroy(&flex));
   }
   if (win != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_window_destroy(&win));
+    clean_acc = combine_teardown_destroy(clean_acc, cmn_window_destroy(&win));
   }
   if (app != NULL) {
-    clean_acc = calc_acc_err(clean_acc, (int)cmn_app_destroy(&app));
+    clean_acc = combine_teardown_destroy(clean_acc, cmn_app_destroy(&app));
   }
   if (rc != CMN_SUCCESS) {
     return rc;
   }
-  return (cmn_error_e)clean_acc;
+  return clean_acc;
 }
 
 /**
@@ -3833,7 +3873,7 @@ cmn_error_e cmn_screenshot_write_web_html(int scene_id,
     return CMN_ERR_INVAL;
   }
 
-#if defined(_MSC_VER)
+#if defined(_MSC_VER) && (_MSC_VER >= 1400)
   if (fopen_s(&fp, html_filepath, "wb") != 0 || fp == NULL) {
     return CMN_ERR_IO;
   }

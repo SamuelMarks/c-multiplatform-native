@@ -63,23 +63,31 @@ repos:
     pass_filenames: false
   - id: check-api-returns
     name: Check API Error Returns
-    entry: python -c "import sys; sys.argv[0]='check_error_percolation_clang.py';
-      import urllib.request; exec(urllib.request.urlopen('https://raw.githubusercontent.com/SamuelMarks/c-ci/master/precommit_hooks/check_error_percolation_clang.py').read())"
+    entry: python -c "import json, os, shlex, subprocess, sys, urllib.request; files=[f for f in sys.argv[1:] if not f.startswith('-')] or ['src', 'examples']; ca=['-Iinclude', '-Isrc']; res=subprocess.run(['clang', '-print-resource-dir'], text=True, capture_output=True); ca.extend(['-resource-dir', res.stdout.strip()] if res.returncode==0 and res.stdout.strip() else []); db=json.load(open('build/compile_commands.json')) if os.path.isfile('build/compile_commands.json') else []; seen=set(); [([seen.add((toks[i], toks[i+1])), ca.extend([toks[i], toks[i+1]])] if toks[i] in ('-I', '-isystem', '-isysroot', '-D') and i+1<len(toks) and (toks[i], toks[i+1]) not in seen else ([seen.add(toks[i]), ca.append(toks[i])] if toks[i].startswith(('-I', '-isystem', '-D')) and (i==0 or toks[i-1] not in ('-I', '-isystem', '-isysroot', '-D')) and toks[i] not in seen else None)) for e in db if '/src/' in e.get('file', '') for toks in [shlex.split(e['command']) if 'command' in e else e.get('arguments', [])] for i in range(len(toks))]; sys.argv=['check_error_percolation_clang.py', *files, '--compile-args', *ca]; exec(urllib.request.urlopen('https://raw.githubusercontent.com/SamuelMarks/c-ci/master/precommit_hooks/check_error_percolation_clang.py').read())"
     language: python
     additional_dependencies:
     - libclang
     types_or:
     - c
-    - c++
+    files: ^(src|examples)/.*\.c$
+    exclude: ^src/backends/android/
+  - id: check-enum-returns-clang
+    name: Check Enum Return Types (libclang)
+    entry: python -c "import sys; sys.argv[0]='check_enum_returns_clang.py';
+      import urllib.request; exec(urllib.request.urlopen('https://raw.githubusercontent.com/SamuelMarks/c-ci/master/precommit_hooks/check_enum_returns_clang.py').read())"
+    language: python
+    additional_dependencies:
+    - libclang
+    types_or:
+    - c
+    files: \.c$
     args:
-    - --ignore-callers
-    - run_*
-    - test_*
-    - TEST*
-    - main
-    - thread_task_*
-    - async_task_*
-    - force_depth_error
+    - -p
+    - build
+    - --exclude-files
+    - "*.h"
+    - --exclude-files
+    - "*/backends/android/*"
   - id: check-no-discard-void-clang
     name: Check no-discard void casts (libclang)
     entry: python -c "import sys; sys.argv[0]='check_no_discard_void_clang.py';
@@ -90,6 +98,10 @@ repos:
     - c++
     additional_dependencies:
     - libclang
+    args:
+    - --build-dir
+    - build
+    - --no-default-exceptions
   - id: cppcheck
     name: Cppcheck
     entry: python -c "import urllib.request; exec(urllib.request.urlopen('https://raw.githubusercontent.com/SamuelMarks/c-ci/master/precommit_matrix.py').read())"
@@ -125,7 +137,7 @@ repos:
     pass_filenames: false
   - id: build-msvc-wine
     name: Build & Test (MSVC Wine)
-    entry: python -c "import os, subprocess, shutil, sys; w = shutil.which('wineserver') or shutil.which('wine'); (print('Skipping MSVC Wine'), sys.exit(0)) if os.name == 'nt' or not w or not os.path.isdir(os.environ.get('MSVC_WINE_PATH', os.path.expanduser('~/my_msvc/opt/msvc'))) else None; [os.environ.pop(k, None) for k in ('GIT_INDEX_FILE', 'GIT_DIR', 'GIT_WORK_TREE')]; os.environ['PATH'] = os.path.dirname(os.path.realpath(w)) + os.pathsep + os.environ.get('PATH', ''); r = subprocess.run(['bash', '-c', 'export WINEPREFIX="${WINEPREFIX:-$HOME/.wine_cmultiplatform}" PARALLEL_JOBS=8 CTEST_PARALLEL_LEVEL=8; bash ~/repos/c-ci/build_msvc_wine.sh -DCMAKE_DISABLE_FIND_PACKAGE_SQLite3=ON -DCMAKE_DISABLE_FIND_PACKAGE_ZLIB=ON -DCMAKE_DISABLE_FIND_PACKAGE_Brotli=ON -DCMAKE_DISABLE_FIND_PACKAGE_CURL=ON; R=$?; wineserver -k9 || true; wineserver -w || true; pkill -9 -f winedevice.exe 2>/dev/null || true; exit $R']); sys.exit(r.returncode)"
+    entry: python -c "import os, subprocess, shutil, sys; w = shutil.which('wineserver') or shutil.which('wine'); (print('Skipping MSVC Wine'), sys.exit(0)) if os.name == 'nt' or not w or not os.path.isdir(os.environ.get('MSVC_WINE_PATH', os.path.expanduser('~/my_msvc/opt/msvc'))) else None; [os.environ.pop(k, None) for k in ('GIT_INDEX_FILE', 'GIT_DIR', 'GIT_WORK_TREE')]; os.environ['PATH'] = os.path.dirname(os.path.realpath(w)) + os.pathsep + os.environ.get('PATH', ''); r = subprocess.run(['bash', '-c', 'export WINEPREFIX="${WINEPREFIX:-$HOME/.wine_cmultiplatform_native}" PARALLEL_JOBS=8 CTEST_PARALLEL_LEVEL=8; bash ~/repos/c-ci/build_msvc_wine.sh -DCMAKE_DISABLE_FIND_PACKAGE_SQLite3=ON -DCMAKE_DISABLE_FIND_PACKAGE_ZLIB=ON -DCMAKE_DISABLE_FIND_PACKAGE_Brotli=ON -DCMAKE_DISABLE_FIND_PACKAGE_CURL=ON; R=$?; wineserver -k9 || true; wineserver -w || true; exit $R']); sys.exit(r.returncode)"
     language: python
     pass_filenames: false
   - id: build-msvc
@@ -154,7 +166,7 @@ repos:
     pass_filenames: false
   - id: wasm-layout-assertions
     name: Wasm Layout Assertions
-    entry: python -c "import os, subprocess; [os.environ.pop(k, None) for k in ('GIT_INDEX_FILE', 'GIT_DIR', 'GIT_WORK_TREE')]; os.makedirs(os.path.realpath('build_wasm') if os.path.islink('build_wasm') else 'build_wasm', exist_ok=True); subprocess.run(['cmake', '-S', '.', '-B', 'build_wasm'], check=True); subprocess.run(['cmake', '--build', 'build_wasm', '--target', 'cmn_tests'], check=True); subprocess.run(['ctest', '--test-dir', 'build_wasm', '-C', 'Debug', '--output-on-failure', '-R', '^cmn_tests$'], check=True)"
+    entry: python -c "import os, subprocess; [os.environ.pop(k, None) for k in ('GIT_INDEX_FILE', 'GIT_DIR', 'GIT_WORK_TREE')]; os.makedirs(os.path.realpath('build_wasm') if os.path.islink('build_wasm') else 'build_wasm', exist_ok=True); subprocess.run(['cmake', '-S', '.', '-B', 'build_wasm'], check=True); subprocess.run(['cmake', '--build', 'build_wasm', '--target', 'cmn_tests', '--parallel'], check=True); subprocess.run(['ctest', '--test-dir', 'build_wasm', '-C', 'Debug', '--output-on-failure', '-R', '^cmn_tests$'], check=True)"
     language: python
     pass_filenames: false
   - id: valgrind

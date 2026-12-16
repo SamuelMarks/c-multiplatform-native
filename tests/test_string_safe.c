@@ -3,6 +3,7 @@
 #include "greatest.h"
 #include "cmn/memory.h"
 #include "cmn/string_safe.h"
+#include "cmn/types.h"
 /* clang-format on */
 
 /**
@@ -90,10 +91,24 @@ TEST test_strncpy_strcat_strdup(void) {
  * @return Greatest test result code.
  */
 TEST test_sprintf_s_valid(void) {
-  char buf[50];
+  char buf[96];
+  int32_t i32 = -42;
+  uint32_t u32 = 42u;
+  int64_t i64 = (int64_t)-1234567;
+  uint64_t u64 = ((uint64_t)1000000u) * ((uint64_t)1000000u);
+  size_t sz = (size_t)2048u;
+
   ASSERT_EQ(CMN_SUCCESS,
             cmn_sprintf_s(buf, sizeof(buf), "Num: %d, Str: %s", 42, "test"));
   ASSERT_STR_EQ("Num: 42, Str: test", buf);
+
+  ASSERT_EQ(CMN_SUCCESS,
+            cmn_sprintf_s(buf, sizeof(buf),
+                          CMN_INT32_FMT ":" CMN_UINT32_FMT ":" CMN_INT64_FMT
+                                        ":" CMN_UINT64_FMT ":" CMN_SIZE_FMT
+                                        ":" CMN_NUM_FORMAT,
+                          (int)i32, (unsigned int)u32, i64, u64, sz, i64));
+  ASSERT_STR_EQ("-42:42:-1234567:1000000000000:2048:-1234567", buf);
   PASS();
 }
 
