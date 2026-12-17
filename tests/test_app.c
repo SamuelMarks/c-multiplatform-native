@@ -904,6 +904,7 @@ TEST test_extended_rich_and_container_widgets(void) {
   double dval = 0.0;
   int events = 0;
   cmn_rect_t rect = {0, 0, 100, 100};
+  uint64_t bad_widget_buf[128];
 
   ASSERT_EQ(CMN_SUCCESS, cmn_mock_alloc_set(1, 0));
   ASSERT_EQ(CMN_ERR_NOMEM, cmn_view_create(&view));
@@ -1113,9 +1114,14 @@ TEST test_extended_rich_and_container_widgets(void) {
   ASSERT_EQ(CMN_ERR_INVAL, cmn_splitview_is_vertical(vsplit, NULL));
   ASSERT_EQ(CMN_SUCCESS, cmn_splitview_is_vertical(vsplit, &bval));
   ASSERT_EQ(CMN_TRUE, bval);
+  memset(bad_widget_buf, 0, sizeof(bad_widget_buf));
   ASSERT_EQ(CMN_ERR_INVAL, cmn_splitview_set_children(NULL, view, wv));
   ASSERT_EQ(CMN_ERR_INVAL, cmn_splitview_set_children(hsplit, NULL, wv));
   ASSERT_EQ(CMN_ERR_INVAL, cmn_splitview_set_children(hsplit, view, NULL));
+  ASSERT_EQ(CMN_ERR_INVAL,
+            cmn_splitview_set_children(hsplit, bad_widget_buf, wv));
+  ASSERT_EQ(CMN_ERR_INVAL,
+            cmn_splitview_set_children(hsplit, view, bad_widget_buf));
   ASSERT_EQ(CMN_SUCCESS, cmn_splitview_set_children(hsplit, view, wv));
   ASSERT_EQ(CMN_ERR_INVAL, cmn_splitview_get_children(NULL, &ptr0, &ptr1));
   ASSERT_EQ(CMN_ERR_INVAL, cmn_splitview_get_children(hsplit, NULL, &ptr1));

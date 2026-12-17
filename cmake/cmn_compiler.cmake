@@ -225,6 +225,7 @@ elseif(_CMN_IS_GNU_FRONTEND)
         "-Wwrite-strings"
         "-Wstrict-prototypes"
         "-Wmissing-prototypes"
+        "-Wmissing-declarations"
         "-Wold-style-definition"
         "-Wredundant-decls"
         "-Wnested-externs"
@@ -232,6 +233,12 @@ elseif(_CMN_IS_GNU_FRONTEND)
         "-Wvla"
         "-Winit-self"
         "-Wpointer-arith"
+        "-Wundef"
+        "-Wcast-align"
+        "-Wnull-dereference"
+        "$<$<C_COMPILER_ID:Clang,AppleClang>:-Wdocumentation>"
+        "$<$<C_COMPILER_ID:Clang,AppleClang>:-Wdocumentation-unknown-command>"
+        "$<$<C_COMPILER_ID:Clang,AppleClang>:-Wcomma>"
     )
     if(MINGW)
         target_compile_definitions(cmn_build_flags INTERFACE "__USE_MINGW_ANSI_STDIO=1")

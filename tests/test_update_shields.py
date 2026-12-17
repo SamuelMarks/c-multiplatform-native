@@ -34,7 +34,10 @@ def test_ensure_coverage_data():
 
 
 def test_get_test_coverage_success():
-    with patch("subprocess.run") as mock_run:
+    with (
+        patch("os.path.exists", return_value=True),
+        patch("subprocess.run") as mock_run,
+    ):
         mock_result = MagicMock()
         mock_result.returncode = 0
         mock_result.stdout = "some output\nlines: 85.5%\nmore output"

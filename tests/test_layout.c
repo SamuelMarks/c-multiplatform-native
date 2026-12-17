@@ -764,6 +764,15 @@ TEST test_grid_validation_and_limits(void) {
   ASSERT_EQ(CMN_SUCCESS, cmn_grid_set_child_style(grid, btns[0], &gs));
   ASSERT_EQ(CMN_SUCCESS, cmn_grid_compute_layout(grid, 10, 10));
 
+  /* Auto-placed item whose row_span exceeds CMN_GRID_MAX_TRACKS */
+  ASSERT_EQ(CMN_SUCCESS, cmn_grid_item_style_init(&gs));
+  gs.row_start = -1;
+  gs.col_start = -1;
+  gs.row_span = 40;
+  gs.col_span = 1;
+  ASSERT_EQ(CMN_SUCCESS, cmn_grid_set_child_style(grid, btns[1], &gs));
+  ASSERT_EQ(CMN_SUCCESS, cmn_grid_compute_layout(grid, 100, 100));
+
   ASSERT_EQ(CMN_ERR_NOT_FOUND, cmn_grid_get_child_rect(grid, btns[32], &rect));
   ASSERT_EQ(CMN_ERR_NOT_FOUND, cmn_grid_set_child_style(grid, btns[32], &gs));
   gs.row_start = -2;

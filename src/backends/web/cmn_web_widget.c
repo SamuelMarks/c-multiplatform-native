@@ -1640,7 +1640,13 @@ cmn_error_e cmn_automation_capture_screenshot(cmn_window_t *win,
     }
   });
 
+#if defined(_MSC_VER) && (_MSC_VER >= 1400)
+  if (fopen_s(&fp, out_filepath, "wb") != 0) {
+    fp = NULL;
+  }
+#else
   fp = fopen(out_filepath, "wb");
+#endif
   if (fp == NULL) {
     return CMN_ERR_IO;
   }

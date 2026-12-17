@@ -62,14 +62,17 @@ def get_test_coverage() -> float:
         The test coverage as a float percentage (0.0 to 100.0).
         Returns 0.0 if gcovr fails or is not found.
     """
+    build_dir = "build_appleclang" if sys.platform == "darwin" else "build_gcc"
     exclude_dir = (
         ".*build_gcc.*" if sys.platform == "darwin" else ".*build_(apple)?clang.*"
     )
+    search_paths = [build_dir] if os.path.exists(build_dir) else ["."]
     gcovr_cmd = [
         "gcovr",
         "-s",
         "-r",
         ".",
+        *search_paths,
         "--gcov-exclude-directories",
         exclude_dir,
         "-f",
@@ -87,6 +90,7 @@ def get_test_coverage() -> float:
         )
         if result.returncode == 0 and "(0 out of " in result.stdout:
             ensure_coverage_data()
+            gcovr_cmd[4] = build_dir
             result = subprocess.run(
                 gcovr_cmd,
                 capture_output=True,

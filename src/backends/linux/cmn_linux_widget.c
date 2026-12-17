@@ -117,8 +117,15 @@ static cmn_error_e linux_write_headless_png(const char *out_filepath) {
       0x54u, 0x78u, 0x9Cu, 0x63u, 0x00u, 0x01u, 0x00u, 0x00u, 0x05u, 0x00u,
       0x01u, 0x0Du, 0x0Au, 0x2Du, 0xB4u, 0x00u, 0x00u, 0x00u, 0x00u, 0x49u,
       0x45u, 0x4Eu, 0x44u, 0xAEu, 0x42u, 0x60u, 0x82u};
-  FILE *fp = fopen(out_filepath, "wb");
+  FILE *fp = NULL;
   size_t written;
+#if defined(_MSC_VER) && (_MSC_VER >= 1400)
+  if (fopen_s(&fp, out_filepath, "wb") != 0) {
+    fp = NULL;
+  }
+#else
+  fp = fopen(out_filepath, "wb");
+#endif
   if (fp == NULL) {
     return CMN_ERR_IO;
   }
