@@ -104,6 +104,14 @@ struct cmn_filepicker_s {
   char path_cache[1024];    /**< Selected file path cached as UTF-8 C string. */
 };
 
+/**
+ * @brief Normalizes handle map status codes when the global handle map is
+ * uninitialized.
+ * @param rc Status code returned by handle map helper.
+ * @return CMN_SUCCESS unless an unexpected internal failure occurred.
+ */
+CMN_NO_DISCARD cmn_error_e cmn_macos_check_map_rc(cmn_error_e rc);
+
 #ifdef __cplusplus
 }
 #endif /* __cplusplus */

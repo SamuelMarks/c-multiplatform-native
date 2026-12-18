@@ -220,7 +220,8 @@ cmn_error_e cmn_router_create(void *container, cmn_router_t **out_router) {
   *out_router = r;
   return cmn_error_map_cfc(cfc_router_install_platform_hooks(r->cfc_router));
 
-cleanup: { return cmn_error_combine(rc, cmn_free((void **)&r)); }
+cleanup:;
+  return cmn_error_combine(rc, cmn_free((void **)&r));
 }
 
 /**

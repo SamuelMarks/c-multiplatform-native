@@ -8,7 +8,13 @@ add_library(cmn
     a11y_i18n.c
     automation.c
     widget.c
+    widget_toggles.c
+    widget_selectors.c
+    widget_views.c
+    widget_extended.c
     layout.c
+    layout_flex.c
+    layout_grid.c
     handle_map.c
     room.c
 )

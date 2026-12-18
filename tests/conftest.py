@@ -6,4 +6,4 @@ sys.path.insert(
     0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "scripts"))
 )
 
-collect_ignore_glob = ["../build_*/*"]
+collect_ignore_glob = ["../build/*", "../build_*/*"]

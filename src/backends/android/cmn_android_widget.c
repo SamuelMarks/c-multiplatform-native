@@ -173,7 +173,8 @@ cmn_error_e cmn_window_create(cmn_app_t *app, cmn_window_t **out_window) {
   *out_window = win;
   return CMN_SUCCESS;
 
-cleanup: { return cmn_error_combine(rc, cmn_free((void **)&win)); }
+cleanup:;
+  return cmn_error_combine(rc, cmn_free((void **)&win));
 }
 
 /**
@@ -300,7 +301,8 @@ cmn_error_e cmn_vbox_create(cmn_vbox_t **out_vbox) {
   *out_vbox = vbox;
   return CMN_SUCCESS;
 
-cleanup: { return cmn_error_combine(rc, cmn_free((void **)&vbox)); }
+cleanup:;
+  return cmn_error_combine(rc, cmn_free((void **)&vbox));
 }
 
 /**
@@ -347,7 +349,8 @@ cmn_error_e cmn_hbox_create(cmn_hbox_t **out_hbox) {
   *out_hbox = hbox;
   return CMN_SUCCESS;
 
-cleanup: { return cmn_error_combine(rc, cmn_free((void **)&hbox)); }
+cleanup:;
+  return cmn_error_combine(rc, cmn_free((void **)&hbox));
 }
 
 /**
@@ -396,7 +399,8 @@ cmn_error_e cmn_button_create(cmn_button_t **out_button) {
   *out_button = btn;
   return CMN_SUCCESS;
 
-cleanup: { return cmn_error_combine(rc, cmn_free((void **)&btn)); }
+cleanup:;
+  return cmn_error_combine(rc, cmn_free((void **)&btn));
 }
 
 /**
@@ -489,7 +493,8 @@ cmn_error_e cmn_label_create(cmn_label_t **out_label) {
   *out_label = lbl;
   return CMN_SUCCESS;
 
-cleanup: { return cmn_error_combine(rc, cmn_free((void **)&lbl)); }
+cleanup:;
+  return cmn_error_combine(rc, cmn_free((void **)&lbl));
 }
 
 /**
@@ -549,7 +554,8 @@ cmn_error_e cmn_textbox_create(cmn_textbox_t **out_textbox) {
   *out_textbox = tb;
   return CMN_SUCCESS;
 
-cleanup: { return cmn_error_combine(rc, cmn_free((void **)&tb)); }
+cleanup:;
+  return cmn_error_combine(rc, cmn_free((void **)&tb));
 }
 
 /**
@@ -656,7 +662,8 @@ cmn_error_e cmn_textview_create(cmn_textview_t **out_textview) {
   *out_textview = tv;
   return CMN_SUCCESS;
 
-cleanup: { return cmn_error_combine(rc, cmn_free((void **)&tv)); }
+cleanup:;
+  return cmn_error_combine(rc, cmn_free((void **)&tv));
 }
 
 /**

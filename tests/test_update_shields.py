@@ -27,10 +27,38 @@ def test_run_cmd_failure():
             update_shields.run_cmd(["echo", "hello"])
 
 
+def test_clean_stale_coverage_files():
+    with patch("os.path.exists", return_value=False):
+        update_shields.clean_stale_coverage_files("missing_dir")
+
+    walk_entries = [
+        (
+            "build_appleclang/src/CMakeFiles/cmn.dir",
+            [],
+            ["memory.c.o", "memory.c.gcda", "widget.c.o", "widget.c.gcno", "notes.txt"],
+        ),
+    ]
+    with (
+        patch("os.path.exists", return_value=True),
+        patch("os.walk", return_value=walk_entries),
+        patch("os.remove") as mock_rm,
+    ):
+        update_shields.clean_stale_coverage_files("build_appleclang")
+        removed = {c[0][0] for c in mock_rm.call_args_list}
+        assert removed == {
+            os.path.join("build_appleclang/src/CMakeFiles/cmn.dir", "memory.c.o"),
+            os.path.join("build_appleclang/src/CMakeFiles/cmn.dir", "memory.c.gcda"),
+        }
+
+
 def test_ensure_coverage_data():
-    with patch("update-shields.run_cmd") as mock_run_cmd:
+    with (
+        patch("update-shields.run_cmd") as mock_run_cmd,
+        patch("update-shields.clean_stale_coverage_files") as mock_clean,
+    ):
         update_shields.ensure_coverage_data()
         assert mock_run_cmd.call_count == 3
+        mock_clean.assert_called_once()
 
 
 def test_get_test_coverage_success():
@@ -54,9 +82,30 @@ def test_get_test_coverage_zero_lines_triggers_build():
         mock_res1 = MagicMock()
         mock_res1.returncode = 0
         mock_res1.stdout = "lines: 0.0% (0 out of 1129)\n"
+        mock_res1.stderr = ""
         mock_res2 = MagicMock()
         mock_res2.returncode = 0
         mock_res2.stdout = "lines: 100.0% (1129 out of 1129)\n"
+        mock_res2.stderr = ""
+        mock_run.side_effect = [mock_res1, mock_res2]
+
+        assert update_shields.get_test_coverage() == 100.0
+        mock_ensure.assert_called_once()
+
+
+def test_get_test_coverage_stale_gcno_triggers_build():
+    with (
+        patch("subprocess.run") as mock_run,
+        patch("update-shields.ensure_coverage_data") as mock_ensure,
+    ):
+        mock_res1 = MagicMock()
+        mock_res1.returncode = 64
+        mock_res1.stdout = ""
+        mock_res1.stderr = "memory.c.gcno: No such file or directory"
+        mock_res2 = MagicMock()
+        mock_res2.returncode = 0
+        mock_res2.stdout = "lines: 100.0% (6036 out of 6036)\n"
+        mock_res2.stderr = ""
         mock_run.side_effect = [mock_res1, mock_res2]
 
         assert update_shields.get_test_coverage() == 100.0

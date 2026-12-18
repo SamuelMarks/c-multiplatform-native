@@ -684,7 +684,8 @@ cmn_error_e cmn_form_add_checkbox(cmn_form_t *form, const char *name,
   }
   return CMN_SUCCESS;
 
-cleanup: { return cmn_form_rollback_ctrl(&ctrl, rc); }
+cleanup:;
+  return cmn_form_rollback_ctrl(&ctrl, rc);
 }
 
 /**

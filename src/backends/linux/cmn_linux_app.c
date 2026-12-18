@@ -44,10 +44,26 @@ cmn_error_e cmn_app_create(cmn_app_t **out_app) {
   }
 
 #ifdef CMN_HAS_GTK3
-  if (getenv("DISPLAY") != NULL || getenv("WAYLAND_DISPLAY") != NULL) {
-    app->has_display = gtk_init_check(&argc, &argv) ? 1 : 0;
-  } else {
-    app->has_display = 0;
+  {
+    int has_disp_env = 0;
+#if defined(_MSC_VER) && (_MSC_VER >= 1400)
+    size_t disp_len = 0;
+    size_t wayland_len = 0;
+    if ((getenv_s(&disp_len, NULL, 0, "DISPLAY") == 0 && disp_len > 0) ||
+        (getenv_s(&wayland_len, NULL, 0, "WAYLAND_DISPLAY") == 0 &&
+         wayland_len > 0)) {
+      has_disp_env = 1;
+    }
+#else
+    if (getenv("DISPLAY") != NULL || getenv("WAYLAND_DISPLAY") != NULL) {
+      has_disp_env = 1;
+    }
+#endif
+    if (has_disp_env) {
+      app->has_display = gtk_init_check(&argc, &argv) ? 1 : 0;
+    } else {
+      app->has_display = 0;
+    }
   }
 #else
   app->has_display = 0;

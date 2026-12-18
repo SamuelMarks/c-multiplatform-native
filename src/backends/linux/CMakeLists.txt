@@ -1,6 +1,8 @@
 target_sources(cmn PRIVATE
     cmn_linux_app.c
+    cmn_linux_window.c
     cmn_linux_widget.c
+    cmn_linux_extended.c
 )
 
 if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN AND NOT ANDROID)

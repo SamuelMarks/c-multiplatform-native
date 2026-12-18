@@ -105,6 +105,13 @@ struct cmn_filepicker_s {
   char path[256];           /**< Selected UTF-8 file path. */
 };
 
+/**
+ * @brief Allocates the next unique DOM element ID.
+ * @param out_id Pointer to store the generated ID.
+ * @return CMN_SUCCESS on success, CMN_ERR_INVAL if `out_id` is NULL.
+ */
+CMN_NO_DISCARD cmn_error_e cmn_web_gen_id(int *out_id);
+
 #ifdef __cplusplus
 }
 #endif /* __cplusplus */

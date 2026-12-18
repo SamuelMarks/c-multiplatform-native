@@ -256,5 +256,6 @@ cmn_error_e login_view_factory(void *userdata, const char **params,
   *out_widget = data->root;
   return CMN_SUCCESS;
 
-cleanup: { return cmn_error_combine(rc, login_view_cleanup(1)); }
+cleanup:;
+  return cmn_error_combine(rc, login_view_cleanup(1));
 }

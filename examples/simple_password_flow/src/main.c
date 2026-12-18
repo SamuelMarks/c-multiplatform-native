@@ -126,9 +126,8 @@ cmn_error_e app_main(void) {
     goto cleanup;
   }
 
-cleanup: {
+cleanup:;
   return cmn_error_combine(rc, app_handles_destroy(&router, &win, &app));
-}
 }
 
 #ifndef CMN_TESTING

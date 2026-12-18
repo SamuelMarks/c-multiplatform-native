@@ -118,6 +118,32 @@ struct cmn_filepicker_s {
   char *path;               /**< Dynamically allocated UTF-8 file path. */
 };
 
+/**
+ * @brief Normalizes handle map status codes when the global handle map is
+ * uninitialized.
+ * @param rc Status code returned by handle map helper.
+ * @return CMN_SUCCESS unless an unexpected internal failure occurred.
+ */
+CMN_NO_DISCARD cmn_error_e cmn_linux_check_map_rc(cmn_error_e rc);
+
+/**
+ * @brief Queries whether an active GTK3 display connection is available.
+ * @param out_has_display Pointer receiving 1 if display is available, 0
+ * otherwise.
+ * @return CMN_SUCCESS on success, CMN_ERR_INVAL if `out_has_display` is NULL.
+ */
+CMN_NO_DISCARD cmn_error_e cmn_linux_has_display(int *out_has_display);
+
+/**
+ * @brief Destroys a GTK widget handle (when display is active and non-sentinel)
+ * and removes its entry from the global handle map.
+ * @param native_w Native GTK widget or headless sentinel pointer.
+ * @param self_ptr Owning `cmn` widget struct pointer for sentinel detection.
+ * @return CMN_SUCCESS on success, or handle-map error code.
+ */
+CMN_NO_DISCARD cmn_error_e
+cmn_linux_destroy_native_gtk_widget(GtkWidget *native_w, const void *self_ptr);
+
 #ifdef __cplusplus
 }
 #endif /* __cplusplus */

@@ -37,6 +37,22 @@ typedef struct room_example_ctx_s {
 } room_example_ctx_t;
 
 /**
+ * @brief Maps a `c_abstract_http_error_t` status code into `cmn_error_e` via
+ * `cfc_error_from_http`.
+ * @param http_err Error code returned by `c-abstract-http`.
+ * @return Corresponding `cmn_error_e` status code.
+ */
+static CMN_NO_DISCARD cmn_error_e
+map_http_error(c_abstract_http_error_t http_err) {
+  cfc_error_e cfc_err = CFC_ERR_NETWORK;
+  cfc_error_e map_rc = cfc_error_from_http((int)http_err, 0, &cfc_err);
+  if (map_rc != CFC_OK) {
+    return cmn_error_map_cfc(map_rc);
+  }
+  return cmn_error_map_cfc(cfc_err);
+}
+
+/**
  * @brief Initializes `client` via `http_client_init` and maps its status into
  * `cmn_error_e`.
  * @param client `HttpClient` pointer to initialize.
@@ -47,9 +63,7 @@ static CMN_NO_DISCARD cmn_error_e
 room_example_http_init_map(struct HttpClient *client) {
   c_abstract_http_error_t hrc = http_client_init(client);
   if (hrc != C_ABSTRACT_HTTP_SUCCESS) {
-    return (hrc == C_ABSTRACT_HTTP_ERR_NOMEM)
-               ? CMN_ERR_NOMEM
-               : (cmn_error_e)((int)CMN_ERR_NETWORK + ((int)hrc * 0));
+    return map_http_error(hrc);
   }
   return CMN_SUCCESS;
 }
@@ -58,13 +72,13 @@ room_example_http_init_map(struct HttpClient *client) {
  * @brief Releases `client` via `http_client_free` and maps its status into
  * `cmn_error_e`.
  * @param client Initialized `HttpClient` pointer to tear down.
- * @return `CMN_SUCCESS` on success, or `CMN_ERR_NETWORK` on failure.
+ * @return `CMN_SUCCESS` on success, or mapped `cmn_error_e` on failure.
  */
 static CMN_NO_DISCARD cmn_error_e
 room_example_http_free_map(struct HttpClient *client) {
   c_abstract_http_error_t hrc = http_client_free(client);
   if (hrc != C_ABSTRACT_HTTP_SUCCESS) {
-    return (cmn_error_e)((int)CMN_ERR_NETWORK + ((int)hrc * 0));
+    return map_http_error(hrc);
   }
   return CMN_SUCCESS;
 }

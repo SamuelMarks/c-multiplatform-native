@@ -36,6 +36,8 @@ SUITE_EXTERN(automation_suite);
 SUITE_EXTERN(nulls_suite);
 SUITE_EXTERN(room_suite);
 SUITE_EXTERN(app_suite);
+SUITE_EXTERN(widgets_extended_suite);
+SUITE_EXTERN(widgets_properties_suite);
 SUITE_EXTERN(form_suite);
 SUITE_EXTERN(handle_map_suite);
 SUITE_EXTERN(router_suite);
@@ -77,6 +79,8 @@ int main(int argc, char **argv) {
   RUN_SUITE(nulls_suite);
   RUN_SUITE(room_suite);
   RUN_SUITE(app_suite);
+  RUN_SUITE(widgets_extended_suite);
+  RUN_SUITE(widgets_properties_suite);
   RUN_SUITE(form_suite);
   RUN_SUITE(handle_map_suite);
   RUN_SUITE(router_suite);

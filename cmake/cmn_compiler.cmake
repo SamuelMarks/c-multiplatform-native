@@ -236,9 +236,12 @@ elseif(_CMN_IS_GNU_FRONTEND)
         "-Wundef"
         "-Wcast-align"
         "-Wnull-dereference"
+        "-Wdouble-promotion"
+        "-Wformat-security"
         "$<$<C_COMPILER_ID:Clang,AppleClang>:-Wdocumentation>"
         "$<$<C_COMPILER_ID:Clang,AppleClang>:-Wdocumentation-unknown-command>"
         "$<$<C_COMPILER_ID:Clang,AppleClang>:-Wcomma>"
+        "$<$<C_COMPILER_ID:Clang,AppleClang>:-Wunreachable-code>"
     )
     if(MINGW)
         target_compile_definitions(cmn_build_flags INTERFACE "__USE_MINGW_ANSI_STDIO=1")

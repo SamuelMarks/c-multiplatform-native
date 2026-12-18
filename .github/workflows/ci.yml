@@ -116,4 +116,4 @@ jobs:
               sys.stderr.write("Doxygen coverage below 100%%: %.2f%%\n" % dc)
               sys.exit(1)
           '
-          gcovr -s --txt-metric branch -r . --gcov-exclude-directories '.*build_(apple)?clang.*' -f 'src/.*' -f 'include/.*' -e 'src/backends/.*' --fail-under-line 100 --fail-under-function 100 --fail-under-branch 100
+          gcovr -s --txt-metric branch -r . build_gcc --gcov-exclude-directories '.*build_(apple)?clang.*' -f 'src/.*' -f 'include/.*' -e 'src/backends/.*' --fail-under-line 100 --fail-under-function 100 --fail-under-branch 100

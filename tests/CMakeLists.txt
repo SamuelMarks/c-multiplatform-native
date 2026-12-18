@@ -9,6 +9,8 @@ cmn_add_test_executable(cmn_tests
         test_a11y_i18n.c
         test_automation.c
         test_app.c
+        test_widgets_extended.c
+        test_widgets_properties.c
         test_signals.c
         test_form.c
         test_router.c

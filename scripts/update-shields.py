@@ -10,10 +10,10 @@ import re
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
-from typing import Any, List
+from typing import Any
 
 
-def run_cmd(cmd: List[str], **kwargs: Any) -> None:
+def run_cmd(cmd: list[str], **kwargs: Any) -> None:
     """Run a shell command as a subprocess.
 
     Args:
@@ -25,6 +25,25 @@ def run_cmd(cmd: List[str], **kwargs: Any) -> None:
     """
     print(f"Running: {' '.join(cmd)}")
     subprocess.check_call(cmd, **kwargs)
+
+
+def clean_stale_coverage_files(build_dir: str) -> None:
+    """Remove stale `.gcda` files and object files missing their `.gcno` notes.
+
+    Args:
+        build_dir: Path to the CMake build directory to sanitize.
+    """
+    if not os.path.exists(build_dir):
+        return
+    for root_dir, _, files in os.walk(build_dir):
+        file_set = set(files)
+        for fn in files:
+            if fn.endswith(".gcda") or (
+                fn.endswith(".o")
+                and "CMakeFiles" in root_dir
+                and (fn[:-2] + ".gcno") not in file_set
+            ):
+                os.remove(os.path.join(root_dir, fn))
 
 
 def ensure_coverage_data() -> None:
@@ -44,6 +63,7 @@ def ensure_coverage_data() -> None:
         ],
         env=env,
     )
+    clean_stale_coverage_files(build_dir)
     run_cmd(["cmake", "--build", build_dir, "--parallel"], env=env)
     run_cmd(
         ["ctest", "--test-dir", build_dir, "--output-on-failure", "--timeout", "120"],
@@ -88,7 +108,11 @@ def get_test_coverage() -> float:
             capture_output=True,
             text=True,
         )
-        if result.returncode == 0 and "(0 out of " in result.stdout:
+        stderr_text = result.stderr if isinstance(result.stderr, str) else ""
+        needs_rebuild = (result.returncode == 0 and "(0 out of " in result.stdout) or (
+            result.returncode != 0 and ("gcno" in stderr_text or "gcda" in stderr_text)
+        )
+        if needs_rebuild:
             ensure_coverage_data()
             gcovr_cmd[4] = build_dir
             result = subprocess.run(

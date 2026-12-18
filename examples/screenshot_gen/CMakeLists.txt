@@ -22,6 +22,10 @@ endif()
 cmn_ensure_cfs()
 
 cmn_add_example(screenshot_gen
-    LIB_SOURCES src/screenshot_gen.c
+    LIB_SOURCES
+        src/screenshot_gen.c
+        src/screenshot_legacy_scenes.c
+        src/screenshot_scenes_controls.c
+        src/screenshot_scenes_views.c
     LIBS cfs
 )

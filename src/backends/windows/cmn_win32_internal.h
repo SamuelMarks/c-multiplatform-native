@@ -124,6 +124,50 @@ struct cmn_filepicker_s {
   char path[MAX_PATH];      /**< Selected UTF-8 file path. */
 };
 
+/** @brief Win32 window class name. */
+#define CMN_WND_CLASS L"CmnWindowClass"
+
+/** @brief Maximum number of global Win32 menu item callbacks. */
+#define CMN_WIN32_MAX_GLOBAL_MENU_ITEMS 512
+
+/** @brief Maximum number of concurrent Win32 button command IDs. */
+#define CMN_WIN32_MAX_BUTTONS 256
+
+/** @brief Global table of Win32 menu item callbacks. */
+extern struct win32_menu_item_cb
+    g_cmn_win32_menu_item_map[CMN_WIN32_MAX_GLOBAL_MENU_ITEMS];
+
+/** @brief Global table mapping Win32 command IDs to button handles. */
+extern cmn_button_t *g_cmn_win32_button_map[CMN_WIN32_MAX_BUTTONS];
+
+/** @brief Hidden owner window for initially unparented WS_CHILD controls. */
+extern HWND g_cmn_win32_parking_hwnd;
+
+/**
+ * @brief Normalizes handle map status codes when the global handle map is
+ * uninitialized.
+ * @param rc Status code returned by handle map helper.
+ * @return CMN_SUCCESS unless an unexpected internal failure occurred.
+ */
+CMN_NO_DISCARD cmn_error_e cmn_win32_check_map_rc(cmn_error_e rc);
+
+/**
+ * @brief Converts a UTF-8 C string to a UTF-16 wide character buffer.
+ * @param utf8 Input UTF-8 string.
+ * @param utf16 Output UTF-16 buffer.
+ * @param utf16_size Capacity of `utf16` in `WCHAR` elements.
+ * @return CMN_SUCCESS on success.
+ */
+CMN_NO_DISCARD cmn_error_e cmn_win32_utf8_to_utf16(const char *utf8,
+                                                   WCHAR *utf16,
+                                                   int utf16_size);
+
+/**
+ * @brief Registers the custom Win32 window class once per process.
+ * @return CMN_SUCCESS on success.
+ */
+CMN_NO_DISCARD cmn_error_e cmn_win32_register_window_class(void);
+
 #ifdef __cplusplus
 }
 #endif /* __cplusplus */

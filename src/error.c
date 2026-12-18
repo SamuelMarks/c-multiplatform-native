@@ -256,10 +256,9 @@ static CFC_NO_DISCARD cfc_error_e cmn_app_cfc_dispatch_cb(
 
   return CFC_OK;
 
-cleanup: {
+cleanup:;
   return cmn_error_map_to_cfc(
       cmn_error_combine(post_rc, cmn_error_map_cfc(cfc_free(&tramp_raw))));
-}
 }
 
 /**
